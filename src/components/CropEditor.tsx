@@ -7,7 +7,7 @@ import { Spinner } from './ui';
 /**
  * Crop editor.
  *  - a corner handle moves ONLY that corner
- *  - an edge handle moves ONLY the two end points of that edge, perpendicular to the edge
+ *  - edge handles move perpendicular to their edge; Alt mirrors the opposite edge
  *  - there is no "drag the whole quad" gesture, so nothing can shift by accident
  */
 type Drag = { kind: 'corner'; idx: number } | { kind: 'edge'; idx: number; origin: Pt; start: Quad };
@@ -102,10 +102,13 @@ export default function CropEditor({ page, onCommit }: { page: Page; onCommit: (
     const oy = ny / dh;
     let lo = -Infinity;
     let hi = Infinity;
-    for (const c of [a, b]) {
+    const directions = drag.start.map((_, k) => k === i || k === j ? 1 : e.altKey ? -1 : 0);
+    for (let k = 0; k < drag.start.length; k++) {
+      const c = drag.start[k];
+      const direction = directions[k];
       for (const [pos, o] of [
-        [c.x, ox],
-        [c.y, oy],
+        [c.x, ox * direction],
+        [c.y, oy * direction],
       ] as const) {
         if (Math.abs(o) < 1e-9) continue;
         const t1 = (-QUAD_OUT - pos) / o;
@@ -115,7 +118,11 @@ export default function CropEditor({ page, onCommit }: { page: Page; onCommit: (
       }
     }
     const tc = Math.min(hi, Math.max(lo, t));
-    const nq = drag.start.map((c, k) => (k === i || k === j ? { x: c.x + ox * tc, y: c.y + oy * tc } : c)) as Quad;
+    const nq = drag.start.map((c, k) => ({
+      x: c.x + ox * tc * directions[k],
+      y: c.y + oy * tc * directions[k],
+    })) as Quad;
+    if (!isConvex(nq)) return;
     setQuad(nq);
     setLoupe({ x: (nq[i].x + nq[j].x) / 2, y: (nq[i].y + nq[j].y) / 2 });
   };

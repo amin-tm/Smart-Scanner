@@ -16,6 +16,9 @@ tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 serde_json = "1"
 
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
 # Tiny native binary: the UI is rendered by the WebView2 that ships with Windows 10/11.
 [profile.release]
 opt-level = "s"

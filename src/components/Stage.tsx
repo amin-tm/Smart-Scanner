@@ -346,7 +346,7 @@ export default function Stage({
       {crop && (
         <div className="desktop-crop-help">
           <div className="a-fade-up rounded-full bg-ink-2/85 border border-white/15 px-4 py-1.5 text-xs text-paper backdrop-blur text-center">
-            گوشه‌ها را بکشید · دستگیره وسط هر ضلع فقط همان خط را جابه‌جا می‌کند
+            گوشه‌ها را بکشید · Alt + کشیدن ضلع برای برش هم‌زمان از دو طرف
           </div>
         </div>
       )}

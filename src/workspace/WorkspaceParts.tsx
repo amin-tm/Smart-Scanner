@@ -13,7 +13,7 @@ export function WorkspaceHeader({ hasPages, busy, canExport, canExportImage, res
       <div className="work-brand"><img src={scanLiteIcon} width={38} height={38} alt="" /><strong dir="ltr">ScanLite</strong></div>
       <div className="work-actions">
         <button className="work-button work-icon" aria-label="تنظیمات" title="تنظیمات" onClick={settings}><Settings2 size={18} /></button>
-        <button className="work-button work-icon" aria-label="به‌روزرسانی" title="به‌روزرسانی" onClick={updates}><CircleArrowDown size={18} /></button>
+        {!hasPages && <button className="work-button work-icon" aria-label="به‌روزرسانی" title="به‌روزرسانی" onClick={updates}><CircleArrowDown size={18} /></button>}
         {hasPages && <>
         <button className="work-button" onClick={reset}><FilePlus2 size={17} /> کار جدید</button>
         <button className="work-button work-secondary" onClick={saveImage} disabled={!canExportImage} title="Ctrl+Shift+S">

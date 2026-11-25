@@ -28,6 +28,29 @@ struct Flags {
     shown_once: AtomicBool,
 }
 
+/// Branding changed, but Windows retains the old Run value after an upgrade.
+/// Remove only our known legacy executable registration.
+#[cfg(windows)]
+fn migrate_legacy_autostart(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    use winreg::{enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE}, RegKey};
+    let run = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(
+        r"Software\Microsoft\Windows\CurrentVersion\Run", KEY_READ | KEY_WRITE,
+    )?;
+    let legacy: String = match run.get_value("SmartScanner") {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let normalized = legacy.to_ascii_lowercase().replace('/', "\\");
+    if !normalized.contains(r"\smartscanner\smart-scanner.exe") {
+        return Ok(());
+    }
+    // Write the current path before deleting the previous launch entry.
+    app.autolaunch().enable()?;
+    run.delete_value("SmartScanner")?;
+    Ok(())
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -128,36 +151,18 @@ async fn choose_dir(app: AppHandle, current: Option<String>) -> Option<String> {
         .map(|p| p.to_string_lossy().into_owned())
 }
 
-fn checked_image_folder(app: &AppHandle, folder: &str) -> Result<PathBuf, String> {
-    let rejected = "برای خروجی عکس یک پوشهٔ شخصی انتخاب کنید؛ دسکتاپ، مسیرهای عمومی و ریشهٔ درایو مجاز نیستند.";
-    let dir = fs::canonicalize(folder).map_err(|_| rejected.to_owned())?;
-    if !dir.is_dir() || dir.parent().is_none() {
-        return Err(rejected.into());
-    }
-    let normalized = |p: &std::path::Path| PathBuf::from(p.to_string_lossy().to_lowercase());
-    let candidate = normalized(&dir);
-    let mut blocked = Vec::new();
-    if let Ok(desktop) = app.path().desktop_dir() {
-        blocked.push(desktop);
-    }
-    for variable in ["PUBLIC", "SystemRoot", "ProgramData", "ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(path) = std::env::var_os(variable) {
-            blocked.push(PathBuf::from(path));
-        }
-    }
-    for path in blocked {
-        if let Ok(path) = fs::canonicalize(path) {
-            if candidate.starts_with(normalized(&path)) {
-                return Err(rejected.into());
-            }
-        }
+fn checked_image_folder(folder: &str) -> Result<PathBuf, String> {
+    let dir = fs::canonicalize(folder)
+        .map_err(|error| format!("باز کردن پوشهٔ انتخاب‌شده ممکن نشد: {error}"))?;
+    if !dir.is_dir() {
+        return Err("مسیر انتخاب‌شده باید پوشه باشد.".into());
     }
     Ok(dir)
 }
 
 #[tauri::command]
-fn validate_image_folder(app: AppHandle, folder: String) -> Result<String, String> {
-    checked_image_folder(&app, &folder).map(|path| path.to_string_lossy().into_owned())
+fn validate_image_folder(folder: String) -> Result<String, String> {
+    checked_image_folder(&folder).map(|path| path.to_string_lossy().into_owned())
 }
 
 /// The export arrives as the raw request body (no JSON / base64 overhead); folder and file name in headers.
@@ -185,7 +190,7 @@ fn save_export(app: AppHandle, request: Request<'_>) -> Result<String, String> {
     }
     let is_jpeg = name.to_ascii_lowercase().ends_with(".jpg") || name.to_ascii_lowercase().ends_with(".jpeg");
     let dir = if is_jpeg {
-        checked_image_folder(&app, &dir_s)?
+        checked_image_folder(&dir_s)?
     } else {
         let mut dir = if dir_s.is_empty() { default_dir(&app) } else { PathBuf::from(dir_s) };
         if fs::create_dir_all(&dir).is_err() {
@@ -293,6 +298,10 @@ fn main() {
             install_update
         ])
         .setup(|app| {
+            #[cfg(windows)]
+            if let Err(error) = migrate_legacy_autostart(app.handle()) {
+                eprintln!("Legacy startup migration failed: {error}");
+            }
             // First launch after installation: register a hidden "run with Windows"
             // entry so the app is already running (warm) whenever the icon is clicked.
             if let Ok(dir) = app.path().app_config_dir() {
