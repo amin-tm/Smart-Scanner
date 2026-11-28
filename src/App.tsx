@@ -9,7 +9,8 @@ import { useScanner } from './lib/useScanner';
 import { appReady, setBackgroundMode } from './lib/desktop';
 import { faNum } from './lib/storage';
 import { DEFAULT_ADJUST, type Quad } from './lib/types';
-import { DocumentList, FilterInspector, ImportLanding, WorkspaceCanvas, WorkspaceHeader } from './workspace/WorkspaceParts';
+import { DocumentList, FilterInspector, WorkspaceCanvas, WorkspaceHeader } from './workspace/WorkspaceParts';
+import HistoryHome from './workspace/HistoryHome';
 import { useFileDrop, useWorkspaceKeys } from './workspace/useWorkspaceInput';
 import './workspace/workspace.css';
 
@@ -19,6 +20,7 @@ export default function App() {
   const scanner = useScanner();
   const { pages, sel, settings, exporting, requestPreview } = scanner;
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [cropDrafts, setCropDrafts] = useState<Map<string, Quad> | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const pick = useCallback(() => fileInput.current?.click(), []);
@@ -98,10 +100,13 @@ export default function App() {
           event.target.value = '';
         }}
       />
-      <WorkspaceHeader hasPages={pages.length > 0} busy={busy} canExport={canExport} canExportImage={canExportImage} reset={() => { if (!exporting) setDialog('new-job'); }} save={save} saveImage={saveImage} settings={() => setDialog('settings')} updates={() => setDialog('updates')} />
-      <AutoUpdateNotice open={dialog === 'updates'} onClose={closeDialog} hasWork={pages.length > 0 || busy || !!exporting} />
+      <WorkspaceHeader home={() => { if (!exporting && !busy) { if (cropDrafts) scanner.commitCrops(cropDrafts); setCropDrafts(null); void scanner.goHome(); } }} homeDisabled={busy || !!exporting} hasPages={pages.length > 0} busy={busy} canExport={canExport} canExportImage={canExportImage} reset={() => { if (!exporting) setDialog('new-job'); }} save={save} saveImage={saveImage} settings={() => setDialog('settings')} updates={() => setDialog('updates')} />
+      <AutoUpdateNotice open={dialog === 'updates'} onClose={closeDialog} hasWork={pages.length > 0 || busy || !!exporting} onAvailable={setAvailableVersion} />
+      {!pages.length && availableVersion && <button className="home-update-available" onClick={() => setDialog('updates')}>
+        نسخهٔ جدید <bdi>{availableVersion}</bdi> آمادهٔ نصب است <span>مشاهده و نصب</span>
+      </button>}
       {pages.length === 0 ? (
-        <ImportLanding pick={pick} dragging={dragging} busy={busy} />
+        <HistoryHome pick={pick} dragging={dragging} open={scanner.openDocument} />
       ) : (
         <main className="work-grid">
           {readyPage && (
@@ -140,10 +145,9 @@ export default function App() {
           <div className="mt-5 flex justify-end gap-2">
             <button className="work-button" type="button" onClick={closeDialog}>ادامهٔ کار فعلی</button>
             <button className="work-button work-primary" type="button" onClick={() => {
-              scanner.clearAll();
               setCropDrafts(null);
               closeDialog();
-              pick();
+              void scanner.goHome().then(pick);
             }}>شروع کار جدید</button>
           </div>
         </Modal>

@@ -16,6 +16,7 @@ import {
   Layers,
 } from 'lucide-react';
 import CropEditor from './CropEditor';
+import { createPortal } from 'react-dom';
 import { cx } from './ui';
 import { displayOf } from '../lib/useScanner';
 import { faNum } from '../lib/storage';
@@ -87,6 +88,7 @@ export default function Stage({
   const [compare, setCompare] = useState(false);
   const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
+  const ambientRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     setZoom(1);
@@ -96,6 +98,22 @@ export default function Stage({
 
   const d = displayOf(page);
   const ready = page.status === 'ready';
+  const ambientUrl = crop || compare ? page.srcUrl : d && !d.stale ? d.url : undefined;
+  useEffect(() => {
+    const canvas = ambientRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    if (!ambientUrl) return;
+    let cancelled = false;
+    const image = new Image();
+    image.onload = () => {
+      if (!cancelled) context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    };
+    image.src = ambientUrl;
+    return () => { cancelled = true; image.onload = null; };
+  }, [ambientUrl, ready]);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -153,6 +171,10 @@ export default function Stage({
 
   return (
     <div className="desktop-stage relative h-full overflow-hidden rounded-2xl border border-white/10">
+      {document.querySelector('.work-grid') && createPortal(
+        <canvas ref={ambientRef} width={32} height={32} className="stage-ambient" aria-hidden="true" />,
+        document.querySelector('.work-grid')!,
+      )}
       <div className="desktop-toolbar">
         <div
           className="desktop-tool-group"

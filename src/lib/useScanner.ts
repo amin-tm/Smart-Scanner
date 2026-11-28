@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { batchPool, detectionPool, previewPool, warmEngine } from './engine';
 import { decodeHeif, isHeifFile, warmHeifDecoder } from './heif';
+import { saveDocument, type RecentDocument } from './history';
 import { buildPdf } from './pdfWriter';
 import { downloadBlob, getDefaultDir, isDesktop, openPath, pickImageFolder, saveExportNative, showInFolder } from './desktop';
 import { loadSettings, saveSettings, timestamp } from './storage';
@@ -50,6 +51,9 @@ export function displayOf(p: Page): { url: string; width: number; height: number
 }
 
 export function useScanner() {
+  const documentId = useRef(newId());
+  const historySignature = useRef('');
+  const historyQueue = useRef(Promise.resolve());
   const [pages, setPagesState] = useState<Page[]>([]);
   const pagesRef = useRef<Page[]>([]);
   const [selId, setSelIdState] = useState<string | null>(null);
@@ -419,6 +423,8 @@ export function useScanner() {
   );
 
   const clearAll = useCallback(() => {
+    documentId.current = newId();
+    historySignature.current = '';
     importSession.current++;
     setImporting(0);
     const ids = new Set(pagesRef.current.map(page => page.id));
@@ -553,6 +559,64 @@ export function useScanner() {
 
   const busyCount = pages.filter((p) => p.status === 'queued' || p.status === 'working').length;
 
+  const archive = useCallback(() => {
+    const ready = pagesRef.current;
+    if (!ready.length || ready.some(page => page.status !== 'ready' || page.autoCropPending)) return historyQueue.current;
+    const coverUrl = displayOf(ready[0]);
+    const signature = documentId.current + ready.map(page => page.id + ':' + page.rev).join('|') + ':' + Boolean(coverUrl && !coverUrl.stale);
+    if (signature === historySignature.current) return historyQueue.current;
+    const snapshot: RecentDocument = {
+      id: documentId.current,
+      name: ready[0].name.replace(/\.[^.]+$/, ''),
+      updated: Date.now(),
+      pages: ready.map(({ id, name, blob, width, height, quad, autoQuad, detected, rotation, filter, adjust, fromPdf, rev }) =>
+        ({ id, name, blob, width, height, quad, autoQuad, detected, rotation, filter, adjust, fromPdf, rev })),
+    };
+    historySignature.current = signature;
+    const task = historyQueue.current.catch(() => undefined).then(async () => {
+      if (coverUrl && !coverUrl.stale) {
+        try { snapshot.cover = await (await fetch(coverUrl.url)).blob(); } catch { /* Cover is optional. */ }
+      }
+      if (!snapshot.cover) {
+        try {
+          const bitmap = await createImageBitmap(snapshot.pages[0].blob);
+          try {
+            const scale = Math.min(1, 240 / Math.max(bitmap.width, bitmap.height));
+            const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
+            canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            snapshot.cover = await canvas.convertToBlob({ type: 'image/jpeg', quality: .75 });
+          } finally { bitmap.close(); }
+        } catch { /* The saved source remains available if a thumbnail fails. */ }
+      }
+      await saveDocument(snapshot);
+    });
+    historyQueue.current = task;
+    void task.catch(() => {
+      historySignature.current = '';
+      setError('ذخیرهٔ تاریخچه انجام نشد. فضای ذخیره‌سازی سیستم را بررسی کنید.');
+    });
+    return task;
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { void archive(); }, 600);
+    return () => clearTimeout(timer);
+  }, [pages, archive]);
+
+  const openDocument = useCallback((document: RecentDocument) => {
+    clearAll();
+    documentId.current = document.id;
+    const restored: Page[] = document.pages.map(page => ({
+      ...page, status: 'ready', autoCropPending: false, srcUrl: URL.createObjectURL(page.blob),
+    }));
+    setPages(() => restored);
+    setSel(restored[0]?.id ?? null);
+  }, [clearAll, setPages, setSel]);
+
+  const goHome = useCallback(async () => {
+    try { await archive(); clearAll(); } catch { /* Keep the open document on save failure. */ }
+  }, [archive, clearAll]);
+
   /* keep the default folder visible in settings (desktop) */
   useEffect(() => {
     if (!isDesktop() || settingsRef.current.saveDir) return;
@@ -565,6 +629,8 @@ export function useScanner() {
 
   return {
     pages,
+    goHome,
+    openDocument,
     selId,
     sel: pages.find((p) => p.id === selId) ?? null,
     settings,

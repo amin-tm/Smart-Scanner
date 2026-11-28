@@ -4,10 +4,11 @@ import { checkUpdate, installUpdate, isDesktop } from '../lib/desktop';
 import { version as currentVersion } from '../../src-tauri/tauri.conf.json';
 import { Modal, Presence, Spinner } from './ui';
 
-export default function AutoUpdateNotice({ open, onClose, hasWork }: {
+export default function AutoUpdateNotice({ open, onClose, hasWork, onAvailable }: {
   open: boolean;
   onClose: () => void;
   hasWork: boolean;
+  onAvailable: (version: string | null) => void;
 }) {
   const desktop = isDesktop();
   const [version, setVersion] = useState<string | null>(null);
@@ -22,15 +23,18 @@ export default function AutoUpdateNotice({ open, onClose, hasWork }: {
     setStatus('checking');
     setError('');
     try {
-      setVersion(await checkUpdate());
+      const next = await checkUpdate();
+      setVersion(next);
+      onAvailable(next);
       setStatus('checked');
-    } catch {
-      setError('بررسی نسخهٔ جدید انجام نشد. دوباره تلاش کنید.');
+    } catch (error) {
+      console.warn('[updater] check failed', error);
+      setError('بررسی نسخهٔ جدید انجام نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
       setStatus('idle');
     } finally {
       running.current = false;
     }
-  }, [desktop]);
+  }, [desktop, onAvailable]);
 
   useEffect(() => {
     if (!desktop) return;
@@ -45,7 +49,7 @@ export default function AutoUpdateNotice({ open, onClose, hasWork }: {
     };
   }, [desktop, check]);
 
-  useEffect(() => { if (open && status === 'idle' && !error) void check(); }, [open, status, error, check]);
+  useEffect(() => { if (open) void check(); }, [open, check]);
   useEffect(() => { if (!open) setConfirm(false); }, [open]);
 
   const install = async () => {
@@ -56,8 +60,12 @@ export default function AutoUpdateNotice({ open, onClose, hasWork }: {
     setError('');
     setConfirm(false);
     try {
-      if (!(await installUpdate())) setVersion(null);
-    } catch {
+      if (!(await installUpdate())) {
+        setVersion(null);
+        onAvailable(null);
+      }
+    } catch (error) {
+      console.warn('[updater] installation failed', error);
       setError('دانلود یا نصب نسخهٔ جدید انجام نشد. دوباره تلاش کنید.');
     } finally {
       running.current = false;

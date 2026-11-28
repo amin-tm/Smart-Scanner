@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Tiempos Text', 'YekanBakh', 'Vazirmatn Variable', 'Vazirmatn', 'Segoe UI', Tahoma, system-ui, sans-serif;
+  --font-sans: 'Poppins', 'YekanBakh', 'Vazirmatn Variable', 'Vazirmatn', 'Segoe UI', Tahoma, system-ui, sans-serif;
   --color-ink: #191919;
   --color-paper: #efefef;
   --color-muted: #c1c1c1;

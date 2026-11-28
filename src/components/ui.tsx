@@ -28,6 +28,7 @@ export function Slider({
   max = 100,
   onChange,
   onCommit,
+  compact = false,
 }: {
   label: string;
   value: number;
@@ -35,13 +36,18 @@ export function Slider({
   max?: number;
   onChange: (v: number) => void;
   onCommit?: (v: number) => void;
+  compact?: boolean;
 }) {
   const p = ((value - min) / (max - min)) * 100;
   return (
-    <div className="group">
+    <div className={cx('group', compact && 'inspector-slider')}>
       <div className="mb-0.5 flex items-center justify-between text-[0.78rem]">
         <span className="text-muted">{label}</span>
-        <span className="tabular-nums text-muted transition group-hover:text-accent-soft">{value}</span>
+        {compact ? <input type="number" className="inspector-value" aria-label={label + '؛ مقدار'}
+          min={min} max={max} value={value} onChange={event => {
+            const next = event.target.valueAsNumber;
+            if (Number.isFinite(next)) onChange(Math.max(min, Math.min(max, next)));
+          }} /> : <span className="tabular-nums text-muted transition group-hover:text-accent-soft">{value}</span>}
       </div>
       <input
         type="range" aria-label={label}
