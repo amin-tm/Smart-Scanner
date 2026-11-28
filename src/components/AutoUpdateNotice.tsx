@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleArrowDown, RefreshCw } from 'lucide-react';
-import { checkUpdate, installUpdate, isDesktop } from '../lib/desktop';
-import { version as currentVersion } from '../../src-tauri/tauri.conf.json';
+import { checkUpdate, getVersion, installUpdate, isDesktop } from '../lib/desktop';
+import { version as previewVersion } from '../../package.json';
 import { Modal, Presence, Spinner } from './ui';
 
 export default function AutoUpdateNotice({ open, onClose, hasWork, onAvailable }: {
@@ -11,20 +11,25 @@ export default function AutoUpdateNotice({ open, onClose, hasWork, onAvailable }
   onAvailable: (version: string | null) => void;
 }) {
   const desktop = isDesktop();
+  const [currentVersion, setCurrentVersion] = useState(previewVersion);
+  useEffect(() => { void getVersion().then(version => { if (version) setCurrentVersion(version); }); }, []);
   const [version, setVersion] = useState<string | null>(null);
   const [status, setStatus] = useState<'idle' | 'checking' | 'checked' | 'installing'>('idle');
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(false);
   const running = useRef(false);
+  const lastChecked = useRef(0);
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (force = false) => {
     if (!desktop || running.current) return;
+    if (!force && Date.now() - lastChecked.current < 60_000) return;
     running.current = true;
     setStatus('checking');
     setError('');
     try {
       const next = await checkUpdate();
       setVersion(next);
+      lastChecked.current = Date.now();
       onAvailable(next);
       setStatus('checked');
     } catch (error) {
@@ -39,7 +44,7 @@ export default function AutoUpdateNotice({ open, onClose, hasWork, onAvailable }
   useEffect(() => {
     if (!desktop) return;
     const refresh = () => { void check(); };
-    const first = window.setTimeout(refresh, 8000);
+    const first = window.setTimeout(refresh, 1500);
     const periodic = window.setInterval(refresh, 4 * 60 * 60 * 1000);
     window.addEventListener('online', refresh);
     return () => {
@@ -95,7 +100,7 @@ export default function AutoUpdateNotice({ open, onClose, hasWork, onAvailable }
         {confirm && <p className="work-update-message">نصب، برنامه را می‌بندد. اگر سند فعلی را ذخیره کرده‌اید، نصب را تأیید کنید.</p>}
         {desktop && <div className="work-update-actions">
           {confirm && <button className="work-button" onClick={() => setConfirm(false)}>انصراف</button>}
-          {!confirm && <button className="work-button" disabled={busy} onClick={() => void check()}>
+          {!confirm && <button className="work-button" disabled={busy} onClick={() => void check(true)}>
             {status === 'checking' ? <Spinner className="size-4" /> : <RefreshCw size={16} />} بررسی نسخهٔ جدید
           </button>}
           {version && <button className="work-button work-primary" disabled={busy} onClick={() => void install()}>

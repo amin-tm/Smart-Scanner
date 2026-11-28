@@ -245,7 +245,9 @@ fn quit_app(app: AppHandle) {
 /// Queries the signed update feed.  None means that this installation is current.
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    let updater = app.updater_builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build().map_err(|e| e.to_string())?;
     let available = updater.check().await.map_err(|e| e.to_string())?;
     Ok(available.map(|release| release.version))
 }

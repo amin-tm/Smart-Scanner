@@ -1,19 +1,23 @@
 {
   "name": "scanlite",
   "private": true,
-  "version": "0.0.0",
+  "version": "4.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test:detection": "node scripts/test-detection.mjs"
+    "test:detection": "node scripts/test-detection.mjs",
+    "desktop": "npm run build && electron .",
+    "pack:win": "npm run build && electron-builder --win --x64 --dir",
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never"
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "^5.3.0",
     "@techstark/opencv-js": "^5.0.0-release.1",
     "clsx": "2.1.1",
+    "electron-updater": "^6.8.11",
     "heic-to": "1.6.7",
     "jpeg-js": "^0.4.4",
     "lucide-react": "^1.59.0",
@@ -29,10 +33,50 @@
     "@types/react": "19.2.7",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "5.1.1",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "0.27.7",
     "tailwindcss": "4.1.17",
     "typescript": "5.9.3",
     "vite": "7.3.2",
     "vite-plugin-singlefile": "2.3.0"
+  },
+  "description": "ScanLite document scanner for Windows",
+  "main": "electron/main.cjs",
+  "build": {
+    "appId": "ir.smartscanner.desktop",
+    "productName": "ScanLite",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "src-tauri/icons/icon.ico",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "src-tauri/icons/icon.ico",
+      "artifactName": "ScanLite-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "electron/build/installer.nsh"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "amin-tm",
+        "repo": "SmartScanner-Releases",
+        "releaseType": "release"
+      }
+    ]
   }
 }

@@ -1,18 +1,19 @@
 /**
- * Bridge to the native shell (Tauri). Everything degrades gracefully to plain
+ * Bridge to the Electron desktop shell. Everything degrades gracefully to plain
  * browser behaviour when the app runs as a normal web page.
  */
-interface TauriCore {
+interface DesktopCore {
   invoke<T = unknown>(cmd: string, args?: unknown, options?: { headers?: Record<string, string> }): Promise<T>;
 }
 
 declare global {
   interface Window {
-    __TAURI__?: { core?: TauriCore };
+    __TAURI__?: { core?: DesktopCore };
+    scanliteDesktop?: DesktopCore;
   }
 }
 
-const core = (): TauriCore | undefined => (typeof window !== 'undefined' ? window.__TAURI__?.core : undefined);
+const core = (): DesktopCore | undefined => (typeof window !== 'undefined' ? window.scanliteDesktop ?? window.__TAURI__?.core : undefined);
 
 export const isDesktop = () => !!core();
 
@@ -37,8 +38,9 @@ export const setBackgroundMode = (enabled: boolean) => call<void>('set_backgroun
 export const getAutostart = async () => (await call<boolean>('get_autostart')) ?? false;
 export const setAutostart = (enabled: boolean) => call<boolean>('set_autostart', { enabled });
 export const quitApp = () => call<void>('quit_app');
+export const getVersion = () => call<string>('get_version');
 
-/** Saves a PDF or image with the native shell (raw binary IPC – no JSON/base64 overhead). */
+/** Saves a PDF or image through binary desktop IPC. */
 export async function saveExportNative(data: Uint8Array, dir: string, filename: string): Promise<string | undefined> {
   const c = core();
   if (!c) return undefined;
@@ -72,14 +74,14 @@ export function downloadBlob(data: Uint8Array, filename: string, mime = 'applica
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-/** Updater is registered in Rust to avoid a second JS/Tauri dependency. */
+/** Version discovery is handled by the desktop process. */
 export async function checkUpdate(): Promise<string | null> {
   const c = core();
   if (!c) return null;
   return c.invoke<string | null>('check_update');
 }
 
-/** This will exit the Windows app once the signed update installer starts. */
+/** The desktop process downloads the update and exits to run its installer. */
 export async function installUpdate(): Promise<boolean> {
   const c = core();
   if (!c) return false;
