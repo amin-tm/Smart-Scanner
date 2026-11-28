@@ -1,49 +1,71 @@
 name: Publish ScanLite Auto Update
+
 on:
   workflow_dispatch:
+
 permissions:
   contents: write
+
+# Never publish two releases at the same time.
 concurrency:
   group: smartscanner-auto-release
   cancel-in-progress: false
+
 jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout private source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
-      - name: Check frontend
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend packages
+        run: npm ci
+
+      - name: Check types and document-corner regressions
         run: |
           npm run typecheck
           npm run test:detection
-      - name: Configure Electron release
-        id: config
-        run: node scripts/prepare-electron-release.mjs
+
+      - name: Configure signed updater and increasing version
+        id: release_config
+        run: node scripts/prepare-auto-release.mjs
         env:
+          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
           UPDATE_RELEASE_REPOSITORY: ${{ vars.UPDATE_RELEASE_REPOSITORY }}
-      - name: Build Windows installer
-        run: npm run dist:win
-      - name: Sign migration for existing Tauri installations
-        run: node scripts/sign-electron-migration.mjs
+          SOURCE_REPO_PRIVATE: ${{ github.event.repository.private }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+
+      - name: Publish signed NSIS installer, signature and latest.json
+        uses: tauri-apps/tauri-action@v1
         env:
-          UPDATE_RELEASE_REPOSITORY: ${{ vars.UPDATE_RELEASE_REPOSITORY }}
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - name: Publish desktop release and both update feeds
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
-          RELEASE_REPOSITORY: ${{ vars.UPDATE_RELEASE_REPOSITORY || github.repository }}
-          RELEASE_VERSION: ${{ steps.config.outputs.version }}
-        run: |
-          gh release create "v$env:RELEASE_VERSION" --draft --repo "$env:RELEASE_REPOSITORY" --title "ScanLite v$env:RELEASE_VERSION" --notes "ScanLite desktop with Electron. Existing installations can update using the app."
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release upload "v$env:RELEASE_VERSION" --repo "$env:RELEASE_REPOSITORY" release/*.exe release/*.sig release/*.blockmap release/latest.yml release/latest.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          gh release edit "v$env:RELEASE_VERSION" --repo "$env:RELEASE_REPOSITORY" --draft=false
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        with:
+          owner: ${{ steps.release_config.outputs.owner }}
+          repo: ${{ steps.release_config.outputs.repo }}
+          releaseCommitish: main
+          tagName: v__VERSION__
+          releaseName: 'ScanLite v__VERSION__'
+          releaseBody: 'Signed ScanLite installer for Windows. Check for this release from the app’s Updates panel.'
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          uploadUpdaterSignatures: true
+          uploadWorkflowArtifacts: true
