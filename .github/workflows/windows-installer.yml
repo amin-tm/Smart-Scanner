@@ -42,6 +42,11 @@ jobs:
           npm run test:print
           npm run test:architecture
 
+      # Direct cargo tests do not run Tauri's beforeBuildCommand. The context
+      # macro embeds frontendDist, so the real frontend must exist first.
+      - name: Build frontend for native tests
+        run: npm run build
+
       - name: Check native file export regressions
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
