@@ -1,4 +1,4 @@
-export type FilterId = 'original' | 'magic' | 'noshadow' | 'lighten' | 'gray' | 'bw';
+export type FilterId = 'original' | 'magic' | 'noshadow' | 'lighten' | 'gray' | 'bw' | 'invert';
 
 export interface Pt {
   x: number;
@@ -97,7 +97,7 @@ export const DEFAULT_ADJUST: Adjust = {
   threshold: 58,
 };
 
-export const ALL_FILTERS: FilterId[] = ['magic', 'original', 'noshadow', 'lighten', 'gray', 'bw'];
+export const ALL_FILTERS: FilterId[] = ['magic', 'original', 'noshadow', 'lighten', 'gray', 'bw', 'invert'];
 
 export const FILTERS: { id: FilterId; label: string; hint: string }[] = [
   { id: 'magic', label: 'رنگ جادویی', hint: 'زمینه سفید، رنگ زنده و متن تیز' },
@@ -106,20 +106,21 @@ export const FILTERS: { id: FilterId; label: string; hint: string }[] = [
   { id: 'lighten', label: 'روشن‌تر', hint: 'روشنایی و کنتراست بیشتر' },
   { id: 'gray', label: 'خاکستری', hint: 'طیف خاکستری با زمینه سفید' },
   { id: 'bw', label: 'سیاه و سفید', hint: 'متن سیاه روی زمینه سفید، مناسب چاپ' },
+  { id: 'invert', label: 'معکوس رنگ', hint: 'Invert · تبدیل اسکرین‌شات دارک‌مود به زمینه روشن و متن تیره' },
 ];
 
-/** long side of the exported page image (px) + JPEG quality */
-export const QUALITY: Record<QualityId, { label: string; hint: string; maxOut: number; jpeg: number }> = {
-  fast: { label: 'سریع', hint: 'حجم کم · ۲۰۰ DPI', maxOut: 2339, jpeg: 0.85 },
-  standard: { label: 'متعادل', hint: 'پیشنهادی · تا ۲۵۰ DPI', maxOut: 3008, jpeg: 0.94 },
-  high: { label: 'چاپ', hint: 'نمونه‌برداری دقیق‌تر برای چاپ', maxOut: 4200, jpeg: 0.97 },
+/** Density is relative to the selected paper, bounded by the source resolution. */
+export const QUALITY: Record<QualityId, { label: string; hint: string; dpi: number; jpeg: number }> = {
+  fast: { label: 'سریع', hint: 'حجم کم · تا ۲۰۰ DPI', dpi: 200, jpeg: 0.9 },
+  standard: { label: 'متعادل', hint: 'تا ۳۰۰ DPI · فشرده‌سازی کم', dpi: 300, jpeg: 0.98 },
+  high: { label: 'چاپ', hint: 'حفظ جزئیات فایل اصلی تا ۶۰۰ DPI · بیشترین کیفیت JPG', dpi: 600, jpeg: 1 },
 };
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultFilter: 'magic',
   autoDetect: true,
   pageSize: 'a4',
-  quality: 'standard',
+  quality: 'high',
   cleanEdges: true,
   autoSave: true,
   openAfterSave: true,
@@ -140,13 +141,15 @@ export interface ProcessMsg {
   filter: FilterId;
   adjust: Adjust;
   cleanEdges: boolean;
-  /** long side of the working copy that is decoded from the file */
+  /** Long side of the working copy; final renders apply this after isolating the crop. */
   srcMax: number;
   /** long side of the produced page image */
   maxOut: number;
   jpeg: number;
   bicubic: boolean;
   upscale?: boolean;
+  /** Page size for physical print density metadata; absent on interactive previews. */
+  printSize?: PageSizeId;
   /** keep decoded source + warp in the worker (interactive edits) */
   cache: boolean;
   /** filters to produce 300px thumbnails for (empty = none) */

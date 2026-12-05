@@ -115,7 +115,10 @@ const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency 
 
 /** One dedicated worker for interactive previews – never queued behind batch work. */
 export const previewPool = new Pool<ProcessMsg, ProcessResult>(() => new ProcWorker(), 1, 30_000);
-export const batchPool = new Pool<ProcessMsg, ProcessResult>(() => new ProcWorker(), Math.max(2, Math.min(4, cores - 1)));
+// Print renders keep substantially more source detail than previews. Limit
+// concurrent large pages so a batch cannot exhaust a desktop's working memory.
+const memory = (typeof navigator !== 'undefined' && (navigator as Navigator & { deviceMemory?: number }).deviceMemory) || 4;
+export const batchPool = new Pool<ProcessMsg, ProcessResult>(() => new ProcWorker(), memory >= 8 && cores >= 4 ? 2 : 1);
 export const detectionPool = new Pool<DetectMsg, DetectResult>(() => new DetectWorker(), cores >= 8 ? 2 : 1, 30_000);
 
 let cvWarmed = false;

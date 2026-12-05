@@ -1,0 +1,51 @@
+/* Shared motion timing. Never delay image processing or direct slider input. */
+.scan-workspace {
+  --motion-fast: 140ms;
+  --motion-panel: 200ms;
+  --motion-ease: cubic-bezier(.2,.7,.25,1);
+}
+.scan-workspace :is(.work-button,.work-home-crumb,.work-page,.work-preset,.history-delete,.history-search > button,.stage-page-navigation button,.settings-picker-trigger,.settings-picker-options button,.work-export-popover > button) {
+  transition: background-color var(--motion-fast), border-color var(--motion-fast),
+    box-shadow var(--motion-fast), color var(--motion-fast), opacity var(--motion-fast);
+}
+.scan-workspace :is(.work-button,.work-home-crumb,.work-page,.work-preset,.stage-page-navigation button):active:not(:disabled) {
+  scale: .98;
+}
+.scan-workspace :is(.work-button,.work-home-crumb,.work-page,.work-preset,.stage-page-navigation button) { transition-property: background-color,border-color,box-shadow,color,opacity,scale; }
+.scan-workspace :is(.inspector-value,.history-search,input[type=text],input[type=search]) {
+  transition: background-color var(--motion-fast),border-color var(--motion-fast),box-shadow var(--motion-fast);
+}
+.scan-workspace .switch { transition: background-color var(--motion-fast),box-shadow var(--motion-fast); }
+.scan-workspace .switch::after { transition: transform var(--motion-panel) var(--motion-ease); }
+.scan-workspace :is(.work-thumbnail img,.work-filter-sample img) { animation: motion-image-in 160ms ease-out; }
+.scan-workspace :is(.history-home,.work-grid) { animation: motion-workspace-in 180ms var(--motion-ease); }
+.scan-workspace .stage-tool-cluster { animation: motion-command-in 140ms ease-out; }
+.scan-workspace .inspector-filter-check { animation: motion-command-in 140ms ease-out; }
+.scan-workspace .work-export-trigger .export-chevron { transition: transform var(--motion-fast); }
+.scan-workspace .work-export-trigger[aria-expanded=true] .export-chevron { transform: rotate(180deg); }
+.scan-workspace :is(.work-export-popover,.settings-picker-options) { animation: motion-menu-in 160ms var(--motion-ease) both; transform-origin: top; }
+.scan-workspace .presence-out .work-export-popover { animation: motion-menu-out 160ms ease-in both; }
+.scan-workspace .inspector-section { interpolate-size: allow-keywords; }
+@supports (interpolate-size: allow-keywords) {
+  .scan-workspace .inspector-section::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: clip;
+    transition: block-size var(--motion-panel) var(--motion-ease), opacity 160ms,
+      content-visibility var(--motion-panel) allow-discrete;
+  }
+  .scan-workspace .inspector-section[open]::details-content { block-size: auto; opacity: 1; }
+}
+@keyframes motion-workspace-in { from { opacity: .6; translate: 0 4px; } to { opacity: 1; translate: 0; } }
+@keyframes motion-command-in { from { opacity: .3; translate: 0 2px; } to { opacity: 1; translate: 0; } }
+@keyframes motion-image-in { from { opacity: .4; } to { opacity: 1; } }
+@keyframes motion-menu-in { from { opacity: 0; translate: 0 -4px; scale: .98; } to { opacity: 1; translate: 0; scale: 1; } }
+@keyframes motion-menu-out { to { opacity: 0; translate: 0 -3px; scale: .98; } }
+@media (prefers-reduced-motion: reduce) {
+  .scan-workspace *, .scan-workspace *::before, .scan-workspace *::after,
+  .scan-workspace .inspector-section::details-content {
+    animation: none !important;
+    transition: none !important;
+  }
+  .scan-workspace :is(.work-button,.work-home-crumb,.work-page,.work-preset,.stage-page-navigation button):active { scale: 1; }
+}

@@ -3,6 +3,7 @@ import { batchPool, detectionPool, previewPool, warmEngine } from './engine';
 import { decodeHeif, isHeifFile, warmHeifDecoder } from './heif';
 import { saveDocument, type RecentDocument } from './history';
 import { buildPdf } from './pdfWriter';
+import { printProfile } from './printQuality';
 import { downloadBlob, getDefaultDir, isDesktop, openPath, pickImageFolder, saveExportNative, showInFolder } from './desktop';
 import { loadSettings, saveSettings, timestamp } from './storage';
 import {
@@ -21,8 +22,9 @@ let uid = 0;
 const newId = () => `p${Date.now().toString(36)}${(uid++).toString(36)}`;
 
 const PREVIEW_MAX = 1000;
-const srcMaxFor = (maxOut: number) => Math.min(4200, Math.round(maxOut * 1.25));
 const thumbKeyOf = (p: Page) => `${p.quad.map((q) => `${q.x.toFixed(4)},${q.y.toFixed(4)}`).join(';')}|${p.rotation}`;
+const documentStamp = (pages: Page[]) => pages.map(page =>
+  [page.id, page.rev, page.status, page.width, page.height, page.autoCropPending].join(':')).join('|');
 
 async function imageSize(url: string) {
   const image = new Image();
@@ -92,6 +94,7 @@ export function useScanner() {
   const runners = useRef(new Map<string, { running: boolean; next: boolean; thumbnails: boolean }>());
   const requestPreview = useCallback(
     (id: string, thumbnails = false) => {
+      const session = importSession.current;
       let r = runners.current.get(id);
       if (!r) runners.current.set(id, (r = { running: false, next: false, thumbnails: false }));
       r.next = true;
@@ -101,7 +104,7 @@ export function useScanner() {
       r.running = true;
       (async () => {
         const st = r!;
-        while (st.next) {
+        while (st.next && session === importSession.current) {
           st.next = false;
           const p = find(id);
           if (!p || p.status !== 'ready' || p.autoCropPending) break;
@@ -136,6 +139,7 @@ export function useScanner() {
               },
               100,
             );
+            if (session !== importSession.current) continue;
             const cur = find(id);
             if (!cur) continue;
             const ch: Partial<Page> = {};
@@ -155,6 +159,7 @@ export function useScanner() {
             }
             patch(id, ch);
           } catch (e) {
+            if (session !== importSession.current) continue;
             console.warn('preview failed', e);
             const cur = find(id);
             if (!cur) continue;
@@ -181,8 +186,9 @@ export function useScanner() {
       const cur = finals.current.get(id);
       if (cur && cur.rev === p.rev) return cur.promise;
       const rev = p.rev;
+      const session = importSession.current;
       const s = settingsRef.current;
-      const q = QUALITY[s.quality];
+      const q = printProfile(s.quality, s.pageSize);
       const msg: ProcessMsg = {
         type: 'process',
         id: p.id,
@@ -192,11 +198,13 @@ export function useScanner() {
         filter: p.filter,
         adjust: p.adjust,
         cleanEdges: s.cleanEdges,
-        srcMax: srcMaxFor(q.maxOut),
+        srcMax: q.srcMax,
         maxOut: q.maxOut,
         jpeg: q.jpeg,
         bicubic: s.quality !== 'fast',
-        upscale: s.quality === 'high',
+        // Upscaling does not recover text and only enlarges files and processing work.
+        upscale: false,
+        printSize: s.pageSize,
         cache: false,
         thumbs: [],
       };
@@ -204,13 +212,13 @@ export function useScanner() {
         .run(msg, priority)
         .then((res) => {
           const now = find(id);
-          if (!now) return;
+          if (session !== importSession.current || !now || now.rev !== rev) return;
           if (now.out) URL.revokeObjectURL(now.out.url);
           patch(id, { out: { blob: res.out, url: URL.createObjectURL(res.out), width: res.outW, height: res.outH, rev } });
         })
         .catch((e) => console.warn('final render failed', e))
         .finally(() => {
-          if (finals.current.get(id)?.rev === rev) finals.current.delete(id);
+          if (finals.current.get(id)?.promise === promise) finals.current.delete(id);
         });
       finals.current.set(id, { rev, promise });
       return promise;
@@ -223,25 +231,28 @@ export function useScanner() {
 
   const importPage = useCallback(
     async (id: string) => {
+      const session = importSession.current;
+      const isCurrent = () => session === importSession.current && !!find(id);
       const page = find(id);
       if (!page) return;
       patch(id, { status: 'working' });
       let ownedUrl: string | undefined;
       try {
-        const converted = page.srcUrl ? undefined : await decodeHeif(page.blob, () => !!find(id));
-        if (!find(id)) return;
+        const converted = page.srcUrl ? undefined : await decodeHeif(page.blob, isCurrent);
+        if (!isCurrent()) return;
         const blob = converted?.image ?? page.blob;
         const url = page.srcUrl ?? (ownedUrl = URL.createObjectURL(blob));
         const { width, height } = converted ?? await imageSize(url);
-        if (!find(id)) return;
+        if (!isCurrent()) return;
         if (converted) console.debug('[scan] HEIC decode', converted.ms);
-        const autoCropPending = settingsRef.current.autoDetect && !page.fromPdf;
+        const autoCropPending = (page.autoCropPending ?? settingsRef.current.autoDetect) && !page.fromPdf;
         patch(id, { width, height, blob, srcUrl: url, status: 'ready', autoCropPending });
         ownedUrl = undefined;
         if (!autoCropPending) return;
 
         const task = detectionPool.run({ type: 'detect', id, blob }, id === selRef.current ? 10 : 0)
           .then(result => {
+            if (!isCurrent()) return;
             const current = find(id);
             if (!current) return;
             const shouldCrop = current.autoCropPending && result.found
@@ -255,14 +266,14 @@ export function useScanner() {
             if (shouldCrop && id === selRef.current) requestPreview(id);
           })
           .catch(error => {
-            if (!find(id)) return;
+            if (!isCurrent()) return;
             console.warn('[scan] automatic crop failed', error);
             patch(id, { autoCropPending: false });
           })
-          .finally(() => detections.current.delete(id));
+          .finally(() => { if (detections.current.get(id) === task) detections.current.delete(id); });
         detections.current.set(id, task);
       } catch (error) {
-        if (!find(id)) return;
+        if (!isCurrent()) return;
         console.warn('[scan] image import failed', error);
         const detail = page.srcUrl ? 'خواندن تصویر ممکن نشد. سالم بودن فایل را بررسی کنید.'
           : error instanceof Error ? error.message : 'خواندن تصویر HEIC ممکن نشد.';
@@ -340,7 +351,7 @@ export function useScanner() {
         setImporting((n) => n + 1);
         try {
           const { renderPdf } = await import('./pdfImport');
-          const dpi = Math.ceil(QUALITY[settingsRef.current.quality].maxOut / 11.69);
+          const dpi = Math.max(300, QUALITY[settingsRef.current.quality].dpi);
           await renderPdf(
             f,
             (img) => {
@@ -406,7 +417,11 @@ export function useScanner() {
       const i = list.findIndex((p) => p.id === id);
       if (i < 0) return;
       pendingImages.current = pendingImages.current.filter(pageId => pageId !== id);
-      detectionPool.cancelQueued(new Set([id]));
+      const ids = new Set([id]);
+      detectionPool.cancelQueued(ids);
+      batchPool.cancelQueued(ids);
+      previewPool.cancelQueued(ids);
+      finals.current.delete(id);
       freePage(list[i]);
       const rest = list.filter((p) => p.id !== id);
       setPages(() => rest);
@@ -428,6 +443,8 @@ export function useScanner() {
     importSession.current++;
     setImporting(0);
     const ids = new Set(pagesRef.current.map(page => page.id));
+    finals.current.clear();
+    detections.current.clear();
     pendingImages.current = [];
     detectionPool.cancelQueued(ids);
     batchPool.cancelQueued(ids);
@@ -469,129 +486,53 @@ export function useScanner() {
       settingsRef.current = next;
       setSettingsState(next);
       saveSettings(next);
-      if (next.quality !== prev.quality || next.cleanEdges !== prev.cleanEdges) {
-        setPages((ps) => ps.map((p) => (p.status === 'ready' ? { ...p, rev: p.rev + 1 } : p)));
-        if (selRef.current) requestPreview(selRef.current);
+      if (next.quality !== prev.quality || next.pageSize !== prev.pageSize || next.cleanEdges !== prev.cleanEdges) {
+        const resetThumbs = next.cleanEdges !== prev.cleanEdges;
+        setPages((ps) => ps.map((p) => (p.status === 'ready' ? { ...p, rev: p.rev + 1, ...(resetThumbs ? { thumbsAll: false } : {}) } : p)));
+        if (selRef.current) requestPreview(selRef.current, resetThumbs);
       }
     },
     [requestPreview, setPages],
   );
 
-  /* ------------------------------------------------------------ export */
-  const exportDocument = useCallback(async (format: ExportResult['format']) => {
-    if (exportInProgress.current) return;
-    const t0 = performance.now();
-    const list = pagesRef.current.filter(p => p.status === 'ready');
-    if (!list.length) return;
-    if (format === 'jpg' && list.length !== pagesRef.current.length) {
-      setError('برای خروجی عکس، همهٔ صفحه‌ها باید آماده باشند. صفحه‌های خطادار را بررسی کنید.');
-      return;
-    }
-    exportInProgress.current = true;
-    setError(null);
-    const s = settingsRef.current;
-    const name = `${s.filePrefix.trim() || 'Scan'}_${timestamp()}.${format}`;
-    try {
-      const imageFolder = format === 'jpg' ? await pickImageFolder(s.saveDir) : null;
-      if (format === 'jpg' && !imageFolder) return;
-      setExporting({ done: 0, total: list.length, format });
-      let done = 0;
-      await Promise.all(
-        list.map(async (p) => {
-          if (find(p.id)?.autoCropPending) await detections.current.get(p.id);
-          for (let k = 0; k < 3; k++) {
-            await ensureFinal(p.id, 50);
-            const cur = find(p.id);
-            if (!cur || (cur.out && cur.out.rev === cur.rev)) break;
-          }
-          setExporting({ done: ++done, total: list.length, format });
-        }),
-      );
-      const outputs = list.map(({ id }) => {
-        const page = find(id);
-        if (!page?.out || page.out.rev !== page.rev) {
-          throw new Error('آماده‌سازی همهٔ صفحه‌ها کامل نشد. دوباره خروجی بگیرید.');
-        }
-        return page.out;
-      });
-      if (imageFolder) {
-        const stem = name.slice(0, -4);
-        const digits = Math.max(2, String(outputs.length).length);
-        let written = 0, bytes = 0, firstPath: string | undefined;
-        try {
-          for (const output of outputs) {
-            const data = new Uint8Array(await output.blob.arrayBuffer());
-            const filename = stem + '-' + String(written + 1).padStart(digits, '0') + '.jpg';
-            const path = await saveExportNative(data, imageFolder, filename);
-            if (!path) throw new Error('مسیر فایل ذخیره‌شده مشخص نیست.');
-            firstPath ??= path;
-            bytes += data.length;
-            written++;
-          }
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          throw new Error('ذخیرهٔ عکس‌ها متوقف شد (' + written + ' از ' + outputs.length + '). ' + detail);
-        }
-        setResult({ format, name: imageFolder, path: firstPath, pages: written, bytes, ms: performance.now() - t0, native: true });
-        return;
-      }
-      const imgs = await Promise.all(outputs.map(async ({ blob, width, height }) => ({
-        jpeg: new Uint8Array(await blob.arrayBuffer()), width, height,
-      })));
-      const data = buildPdf(imgs, s.pageSize);
-      let path: string | undefined;
-      if (isDesktop()) {
-        path = await saveExportNative(data, s.saveDir, name);
-        if (path && format === 'pdf' && s.openAfterSave) void openPath(path);
-      } else {
-        downloadBlob(data, name);
-      }
-      if (s.clearAfterExport) clearAll();
-      setResult({ format, name: path ? path.split(/[\\/]/).pop() || name : name, path, pages: imgs.length, bytes: data.length, ms: performance.now() - t0, native: !!path });
-    } catch (e) {
-      console.error(e);
-      setError(e instanceof Error ? e.message : typeof e === 'string' ? e : 'ساخت خروجی با خطا روبه‌رو شد');
-    } finally {
-      exportInProgress.current = false;
-      setExporting(null);
-    }
-  }, [clearAll, ensureFinal]);
-
-  const busyCount = pages.filter((p) => p.status === 'queued' || p.status === 'working').length;
-
   const archive = useCallback(() => {
-    const ready = pagesRef.current;
-    if (!ready.length || ready.some(page => page.status !== 'ready' || page.autoCropPending)) return historyQueue.current;
-    const coverUrl = displayOf(ready[0]);
-    const signature = documentId.current + ready.map(page => page.id + ':' + page.rev).join('|') + ':' + Boolean(coverUrl && !coverUrl.stale);
+    const current = pagesRef.current;
+    if (!current.length) return historyQueue.current;
+    const session = importSession.current;
+    const coverUrl = displayOf(current[0]);
+    const signature = documentId.current + documentStamp(current) + ':' + Boolean(coverUrl && !coverUrl.stale);
     if (signature === historySignature.current) return historyQueue.current;
     const snapshot: RecentDocument = {
       id: documentId.current,
-      name: ready[0].name.replace(/\.[^.]+$/, ''),
+      name: current[0].name.replace(/\.[^.]+$/, ''),
       updated: Date.now(),
-      pages: ready.map(({ id, name, blob, width, height, quad, autoQuad, detected, rotation, filter, adjust, fromPdf, rev }) =>
-        ({ id, name, blob, width, height, quad, autoQuad, detected, rotation, filter, adjust, fromPdf, rev })),
+      pages: current.map(({ id, name, blob, width, height, quad, autoQuad, detected, autoCropPending, rotation, filter, adjust, fromPdf, rev }) =>
+        ({ id, name, blob, width, height, quad, autoQuad, detected, autoCropPending, rotation, filter, adjust, fromPdf, rev })),
     };
     historySignature.current = signature;
     const task = historyQueue.current.catch(() => undefined).then(async () => {
-      if (coverUrl && !coverUrl.stale) {
-        try { snapshot.cover = await (await fetch(coverUrl.url)).blob(); } catch { /* Cover is optional. */ }
-      }
-      if (!snapshot.cover) {
+      try {
+        let source = snapshot.pages[0].blob;
+        if (coverUrl && !coverUrl.stale) {
+          try { source = await (await fetch(coverUrl.url)).blob(); } catch { /* Use the saved source. */ }
+        }
+        const bitmap = await createImageBitmap(source);
+        let canvas: OffscreenCanvas | undefined;
         try {
-          const bitmap = await createImageBitmap(snapshot.pages[0].blob);
-          try {
-            const scale = Math.min(1, 240 / Math.max(bitmap.width, bitmap.height));
-            const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
-            canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-            snapshot.cover = await canvas.convertToBlob({ type: 'image/jpeg', quality: .75 });
-          } finally { bitmap.close(); }
-        } catch { /* The saved source remains available if a thumbnail fails. */ }
-      }
+          const scale = Math.min(1, 240 / Math.max(bitmap.width, bitmap.height));
+          canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
+          const context = canvas.getContext('2d')!;
+          context.fillStyle = '#ffffff';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          snapshot.cover = await canvas.convertToBlob({ type: 'image/jpeg', quality: .75 });
+        } finally { bitmap.close(); if (canvas) canvas.width = canvas.height = 0; }
+      } catch { /* The saved source remains available if a thumbnail fails. */ }
       await saveDocument(snapshot);
     });
     historyQueue.current = task;
     void task.catch(() => {
+      if (session !== importSession.current) return;
       historySignature.current = '';
       setError('ذخیرهٔ تاریخچه انجام نشد. فضای ذخیره‌سازی سیستم را بررسی کنید.');
     });
@@ -603,18 +544,129 @@ export function useScanner() {
     return () => clearTimeout(timer);
   }, [pages, archive]);
 
+  /* ------------------------------------------------------------ export */
+  const exportDocument = useCallback(async (format: ExportResult['format']) => {
+    if (exportInProgress.current) return;
+    const t0 = performance.now();
+    const list = pagesRef.current.filter(p => p.status === 'ready');
+    if (!list.length) return;
+    if (list.length !== pagesRef.current.length) {
+      setError('برای خروجی، همهٔ صفحه‌ها باید آماده باشند. صفحه‌های خطادار را بررسی کنید.');
+      return;
+    }
+    const session = importSession.current;
+    const isCurrent = () => session === importSession.current;
+    exportInProgress.current = true;
+    setError(null);
+    const s = settingsRef.current;
+    const name = `${s.filePrefix.trim() || 'Scan'}_${timestamp()}.${format}`;
+    try {
+      const imageFolder = format === 'jpg' ? await pickImageFolder(s.saveDir) : null;
+      if (!isCurrent()) return;
+      if (format === 'jpg' && !imageFolder) return;
+      setExporting({ done: 0, total: list.length, format });
+      let done = 0;
+      await Promise.all(
+        list.map(async (p) => {
+          if (find(p.id)?.autoCropPending) await detections.current.get(p.id);
+          for (let k = 0; k < 3; k++) {
+            if (!isCurrent()) return;
+            await ensureFinal(p.id, 50);
+            const cur = find(p.id);
+            if (!cur || (cur.out && cur.out.rev === cur.rev)) break;
+          }
+          if (isCurrent()) setExporting({ done: ++done, total: list.length, format });
+        }),
+      );
+      if (!isCurrent()) return;
+      const rendered: { id: string; rev: number }[] = [];
+      const outputs = list.map(({ id }) => {
+        const page = find(id);
+        if (!page?.out || page.out.rev !== page.rev) {
+          throw new Error('آماده‌سازی همهٔ صفحه‌ها کامل نشد. دوباره خروجی بگیرید.');
+        }
+        rendered.push({ id, rev: page.rev });
+        return page.out;
+      });
+      const unchanged = () => isCurrent() && pagesRef.current.length === rendered.length &&
+        rendered.every((page, i) => pagesRef.current[i]?.id === page.id && pagesRef.current[i]?.rev === page.rev);
+      if (imageFolder) {
+        const stem = name.slice(0, -4);
+        const digits = Math.max(2, String(outputs.length).length);
+        let written = 0, bytes = 0, firstPath: string | undefined;
+        try {
+          for (const output of outputs) {
+            const data = new Uint8Array(await output.blob.arrayBuffer());
+            if (!isCurrent()) return;
+            const filename = stem + '-' + String(written + 1).padStart(digits, '0') + '.jpg';
+            const path = await saveExportNative(data, imageFolder, filename);
+            if (!path) throw new Error('مسیر فایل ذخیره‌شده مشخص نیست.');
+            firstPath ??= path;
+            bytes += data.length;
+            written++;
+          }
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          throw new Error('ذخیرهٔ عکس‌ها متوقف شد (' + written + ' از ' + outputs.length + '). ' + detail);
+        }
+        if (isCurrent()) setResult({ format, name: imageFolder, path: firstPath, pages: written, bytes, ms: performance.now() - t0, native: true });
+        return;
+      }
+      const imgs = await Promise.all(outputs.map(async ({ blob, width, height }) => ({
+        jpeg: new Uint8Array(await blob.arrayBuffer()), width, height,
+      })));
+      const data = buildPdf(imgs, s.pageSize);
+      if (!isCurrent()) return;
+      let path: string | undefined;
+      if (isDesktop()) {
+        path = await saveExportNative(data, s.saveDir, name);
+        if (isCurrent() && path && format === 'pdf' && s.openAfterSave) void openPath(path);
+      } else {
+        downloadBlob(data, name);
+      }
+      if (!isCurrent()) return;
+      let cleared = false;
+      if (s.clearAfterExport && unchanged()) {
+        // A fast export can finish before the autosave timer. Preserve the
+        // originals/edits durably before clearing, and recheck after the save.
+        try { await archive(); if (unchanged()) { clearAll(); cleared = true; } } catch { /* Keep pages open if history cannot be saved. */ }
+      }
+      if (!cleared && !isCurrent()) return;
+      setResult({ format, name: path ? path.split(/[\\/]/).pop() || name : name, path, pages: imgs.length, bytes: data.length, ms: performance.now() - t0, native: !!path });
+    } catch (e) {
+      if (!isCurrent()) return;
+      console.error(e);
+      setError(e instanceof Error ? e.message : typeof e === 'string' ? e : 'ساخت خروجی با خطا روبه‌رو شد');
+    } finally {
+      exportInProgress.current = false;
+      setExporting(null);
+    }
+  }, [archive, clearAll, ensureFinal]);
+
+  const busyCount = pages.filter((p) => p.status === 'queued' || p.status === 'working').length;
+
   const openDocument = useCallback((document: RecentDocument) => {
     clearAll();
     documentId.current = document.id;
-    const restored: Page[] = document.pages.map(page => ({
-      ...page, status: 'ready', autoCropPending: false, srcUrl: URL.createObjectURL(page.blob),
-    }));
+    const restored: Page[] = document.pages.map(page => {
+      const queued = !(page.width > 0 && page.height > 0) || !!page.autoCropPending;
+      const encodedHeif = isHeifFile(page.blob, page.name) && !/^image\/(png|jpeg)$/.test(page.blob.type);
+      return { ...page, status: queued ? 'queued' : 'ready', srcUrl: queued && encodedHeif ? undefined : URL.createObjectURL(page.blob) };
+    });
     setPages(() => restored);
     setSel(restored[0]?.id ?? null);
-  }, [clearAll, setPages, setSel]);
+    queueImages(restored.filter(page => page.status === 'queued'));
+  }, [clearAll, queueImages, setPages, setSel]);
 
   const goHome = useCallback(async () => {
-    try { await archive(); clearAll(); } catch { /* Keep the open document on save failure. */ }
+    const session = importSession.current;
+    const stamp = documentStamp(pagesRef.current);
+    try {
+      await archive();
+      if (session !== importSession.current || stamp !== documentStamp(pagesRef.current)) return false;
+      clearAll();
+      return true;
+    } catch { return false; /* Keep the open document on save failure. */ }
   }, [archive, clearAll]);
 
   /* keep the default folder visible in settings (desktop) */

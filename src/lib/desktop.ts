@@ -37,6 +37,7 @@ export const setBackgroundMode = (enabled: boolean) => call<void>('set_backgroun
 export const getAutostart = async () => (await call<boolean>('get_autostart')) ?? false;
 export const setAutostart = (enabled: boolean) => call<boolean>('set_autostart', { enabled });
 export const quitApp = () => call<void>('quit_app');
+export const finishWindowClose = () => call<void>('finish_window_close');
 
 /** Saves a PDF or image with the native shell (raw binary IPC – no JSON/base64 overhead). */
 export async function saveExportNative(data: Uint8Array, dir: string, filename: string): Promise<string | undefined> {
@@ -56,7 +57,9 @@ export async function saveExportNative(data: Uint8Array, dir: string, filename: 
 export async function pickImageFolder(current: string): Promise<string | null> {
   const native = core();
   if (!native) throw new Error('برای انتخاب و بررسی مسیر پوشه، خروجی عکس را در برنامهٔ ویندوز بگیرید.');
-  const folder = await chooseDir(current);
+  // Cancellation is null; an actual native dialog failure must reach the
+  // export error message instead of silently appearing to cancel the action.
+  const folder = await native.invoke<string | null>('choose_dir', { current });
   return folder ? native.invoke<string>('validate_image_folder', { folder }) : null;
 }
 

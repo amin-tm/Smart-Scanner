@@ -8,12 +8,14 @@ import {
   RotateCw,
   ScanLine,
   Trash2,
-  Undo2,
   Wand2,
   ZoomIn,
   ZoomOut,
   Palette,
   Layers,
+  ChevronLeft,
+  ChevronRight,
+  X,
 } from 'lucide-react';
 import CropEditor from './CropEditor';
 import { createPortal } from 'react-dom';
@@ -45,15 +47,17 @@ function Tool({
         'btn stage-tool',
         active && 'btn-active',
         danger && 'stage-tool-danger',
+        children !== undefined && 'has-label',
         className,
       )}
       aria-label={label}
+      aria-pressed={active}
       data-tooltip={label}
       data-motion={motion}
       {...rest}
     >
       {icon}
-      <span className="sr-only">{children ?? label}</span>
+      {children !== undefined && <span className="tool-label">{children}</span>}
     </button>
   );
 }
@@ -70,6 +74,11 @@ export default function Stage({
   onDelete,
   onOpenFilters,
   onOpenPages,
+  onPrevious,
+  onNext,
+  onCancelCrop,
+  cropCount = 0,
+  interactionBlocked = false,
 }: {
   page: Page;
   crop: boolean;
@@ -82,6 +91,11 @@ export default function Stage({
   onDelete: () => void;
   onOpenFilters: () => void;
   onOpenPages: () => void;
+  onPrevious?: () => void;
+  onNext?: () => void;
+  onCancelCrop: () => void;
+  cropCount?: number;
+  interactionBlocked?: boolean;
 }) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -89,6 +103,22 @@ export default function Stage({
   const dragRef = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const ambientRef = useRef<HTMLCanvasElement>(null);
+
+  const constrainPan = (next: { x: number; y: number }, scale = zoom) => {
+    const image = boxRef.current?.querySelector('img');
+    if (scale <= 1 || !image) return { x: 0, y: 0 };
+    const x = image.clientWidth * (scale - 1) / 2;
+    const y = image.clientHeight * (scale - 1) / 2;
+    return { x: Math.max(-x, Math.min(x, next.x)), y: Math.max(-y, Math.min(y, next.y)) };
+  };
+  const setScale = (scale: number) => {
+    setPan(current => constrainPan(current, scale));
+    setZoom(scale);
+  };
+  useEffect(() => { setPan(current => constrainPan(current)); }, [zoom]);
+  useEffect(() => {
+    if (interactionBlocked) { setCompare(false); dragRef.current = null; }
+  }, [interactionBlocked]);
 
   useEffect(() => {
     setZoom(1);
@@ -131,13 +161,13 @@ export default function Stage({
   }, [crop, ready]);
 
   const down = (e: RPointerEvent) => {
-    if (zoom <= 1) return;
+    if (zoom <= 1 || interactionBlocked || e.button !== 0) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
   };
   const move = (e: RPointerEvent) => {
     const s = dragRef.current;
-    if (s) setPan({ x: s.px + e.clientX - s.x, y: s.py + e.clientY - s.y });
+    if (s) setPan(constrainPan({ x: s.px + e.clientX - s.x, y: s.py + e.clientY - s.y }));
   };
   const up = () => (dragRef.current = null);
 
@@ -176,149 +206,100 @@ export default function Stage({
         document.querySelector('.work-grid')!,
       )}
       <div className="desktop-toolbar">
-        <div
-          className="desktop-tool-group"
-        >
+        <div className="desktop-tool-group" data-mode={crop ? 'crop' : 'edit'} role="group" aria-label={crop ? 'ابزارهای برش' : 'ابزارهای صفحه'}>
           {crop ? (
             <>
-              <Tool
-                icon={<Wand2 className="h-4 w-4 text-accent-soft" />}
-                label="تشخیص خودکار لبه"
-                motion="wand"
-                onClick={() => page.autoQuad && onQuad(page.autoQuad)}
-                disabled={!page.autoQuad}
-              />
-              <Tool
-                icon={<Maximize2 className="h-4 w-4" />}
-                label="تمام تصویر"
-                motion="full"
-                onClick={() => onQuad(FULL_QUAD)}
-              />
-              <div className="mx-1 h-5 w-px bg-white/15 shrink-0" />
-              <Tool icon={<Check className="h-4 w-4" strokeWidth={3} />}
-                label="تأیید برش" motion="confirm" onClick={() => setCrop(false)} />
+              <span className="stage-crop-context"><Crop size={14} aria-hidden="true" /> بررسی برش‌ها</span>
+              <span className="stage-tool-divider" aria-hidden="true" />
+              <div className="stage-tool-cluster stage-cluster-edit" role="group" aria-label="تنظیم محدودهٔ برش">
+                <Tool
+                  icon={<Wand2 className="h-4 w-4 text-accent-soft" />}
+                  label="تشخیص خودکار لبه"
+                  motion="wand"
+                  onClick={() => page.autoQuad && onQuad(page.autoQuad)}
+                  disabled={!page.autoQuad}
+                >خودکار</Tool>
+                <Tool
+                  icon={<Maximize2 className="h-4 w-4" />}
+                  label="تمام تصویر"
+                  motion="full"
+                  onClick={() => onQuad(FULL_QUAD)}
+                >تمام تصویر</Tool>
+              </div>
+              <span className="stage-tool-divider" aria-hidden="true" />
+              <div className="stage-tool-cluster stage-cluster-crop-actions" role="group" aria-label="ثبت یا لغو برش‌ها">
+                <Tool icon={<X className="h-4 w-4" />} label="لغو برش‌ها" className="stage-tool-cancel" onClick={onCancelCrop}>انصراف</Tool>
+                <Tool icon={<Check className="h-4 w-4" strokeWidth={3} />}
+                  label="تأیید برش" className="stage-tool-confirm" title={cropCount ? `ثبت برش ${faNum(cropCount)} صفحه` : 'پایان بررسی برش‌ها'} motion="confirm" onClick={() => setCrop(false)}>ثبت برش‌ها</Tool>
+              </div>
             </>
           ) : (
             <>
-              {/* Crop editor toggle */}
-              <Tool
-                icon={<Crop className="h-4 w-4" />}
-                label="برش لبه‌ها"
-                motion="crop"
-                onClick={() => setCrop(true)}
-              />
-
-              {/* Filter popup trigger */}
-              <Tool
-                icon={<Palette className="h-4 w-4 text-accent-soft" />}
-                label="فیلتر و رنگ جادویی"
-                onClick={onOpenFilters}
-                className="work-compact-filter !bg-brand/10 hover:!bg-brand/20 !border-accent-soft/30"
-              >
-                <span>فیلتر: {curFilterLabel}</span>
-              </Tool>
-
-              <div className="mx-0.5 h-5 w-px bg-white/15 shrink-0" />
-
-              {/* Rotations */}
-              <Tool
-                icon={<RotateCcw className="h-4 w-4" />}
-                label="چرخش چپ"
-                motion="rotate-left"
-                aria-label="چرخش چپ"
-                onClick={() => onRotate(-1)}
-              ><span className="desktop-tool-text">چرخش چپ</span></Tool>
-              <Tool
-                icon={<RotateCw className="h-4 w-4" />}
-                label="چرخش راست"
-                motion="rotate-right"
-                aria-label="چرخش راست"
-                onClick={() => onRotate(1)}
-              ><span className="desktop-tool-text">چرخش راست</span></Tool>
-
-              {/* Compare original */}
-              <Tool
-                icon={<Eye className="h-4 w-4" />}
-                label="نگه‌دارید برای دیدن اصلی"
-                motion="eye"
-                active={compare}
-                onPointerDown={() => setCompare(true)}
-                onPointerUp={() => setCompare(false)}
-                onPointerLeave={() => setCompare(false)}
-              >
-                <span className="hidden sm:inline">مقایسه</span>
-              </Tool>
-
-              <div className="mx-0.5 h-5 w-px bg-white/15 shrink-0" />
-
-              {/* Pages drawer popup trigger */}
-              <Tool
-                icon={<Layers className="h-4 w-4 text-accent-soft" />}
-                label="لیست و مدیریت صفحات"
-                className="work-compact-pages"
-                onClick={onOpenPages}
-              >
-                <span>صفحه {faNum(pageIndex + 1)} از {faNum(totalPages)}</span>
-              </Tool>
-
-              <div className="mx-0.5 h-5 w-px bg-white/15 shrink-0" />
-
-              {/* Zoom controls */}
-              <Tool
-                icon={<ZoomOut className="h-4 w-4" />}
-                label="کوچک‌نمایی"
-                motion="zoom"
-                onClick={() => setZoom((z) => Math.max(1, z / 1.35))}
-                disabled={zoom <= 1}
-              >
-                <span className="sr-only">کوچک‌نمایی</span>
-              </Tool>
-              <Tool
-                icon={<ZoomIn className="h-4 w-4" />}
-                label="بزرگ‌نمایی"
-                motion="zoom"
-                onClick={() => setZoom((z) => Math.min(5, z * 1.35))}
-              >
-                <span className="sr-only">بزرگ‌نمایی</span>
-              </Tool>
-              {zoom > 1 && (
+              <div className="stage-tool-cluster stage-cluster-edit" role="group" aria-label="برش و چرخش صفحه">
                 <Tool
-                  icon={<Undo2 className="h-4 w-4" />}
-                  label="اندازه ۱۰۰٪"
-                motion="undo"
-                  onClick={() => {
-                    setZoom(1);
-                    setPan({ x: 0, y: 0 });
+                  icon={<Crop className="h-4 w-4" />}
+                  label="برش لبه‌ها"
+                  motion="crop"
+                  onClick={() => setCrop(true)}
+                >برش</Tool>
+                <Tool icon={<RotateCcw className="h-4 w-4" />} label="چرخش چپ" motion="rotate-left" onClick={() => onRotate(-1)} />
+                <Tool icon={<RotateCw className="h-4 w-4" />} label="چرخش راست" motion="rotate-right" onClick={() => onRotate(1)} />
+                <Tool
+                  icon={<Palette className="h-4 w-4 text-accent-soft" />}
+                  label="فیلتر و رنگ جادویی"
+                  title={`فیلتر: ${curFilterLabel}`}
+                  onClick={onOpenFilters}
+                  className="work-compact-filter"
+                />
+                <Tool icon={<Layers className="h-4 w-4 text-accent-soft" />} label="لیست و مدیریت صفحات" className="work-compact-pages" onClick={onOpenPages} />
+              </div>
+              <span className="stage-tool-divider" aria-hidden="true" />
+              <div className="stage-tool-cluster stage-cluster-compare" role="group" aria-label="مقایسهٔ تصویر">
+                <Tool
+                  icon={<Eye className="h-4 w-4" />}
+                  label="نگه‌دارید برای دیدن اصلی"
+                  motion="eye"
+                  active={compare}
+                  onPointerDown={() => setCompare(true)}
+                  onPointerUp={() => setCompare(false)}
+                  onPointerLeave={() => setCompare(false)}
+                  onPointerCancel={() => setCompare(false)}
+                  onBlur={() => setCompare(false)}
+                  onKeyDown={event => {
+                    if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); setCompare(true); }
                   }}
-                >
-                  <span className="sr-only">بازنشانی زوم</span>
+                  onKeyUp={event => {
+                    if (event.key === ' ' || event.key === 'Enter') { event.preventDefault(); setCompare(false); }
+                  }}
+                >مقایسه</Tool>
+              </div>
+              <span className="stage-tool-divider" aria-hidden="true" />
+              <div className="stage-tool-cluster stage-cluster-view" role="group" aria-label="نمایش صفحه">
+                <Tool icon={<ZoomOut className="h-4 w-4" />} label="کوچک‌نمایی" motion="zoom" onClick={() => setScale(Math.max(1, zoom / 1.35))} disabled={zoom <= 1} />
+                <Tool icon={<Maximize2 className="h-4 w-4" />} label="متناسب با صفحه" className="stage-tool-fit" motion="full"
+                  title="نمایش متناسب با صفحه · زوم نسبت به این اندازه" onClick={() => setScale(1)}>
+                  {zoom === 1 ? 'متناسب' : <bdi dir="ltr">{faNum(Number(zoom.toFixed(2)))}×</bdi>}
                 </Tool>
-              )}
-
-              {/* Delete */}
-              <Tool
-                icon={<Trash2 className="h-4 w-4" />}
-                label="حذف صفحه"
-                motion="trash"
-                onClick={onDelete}
-                danger
-              >
-                <span className="hidden sm:inline">حذف</span>
-              </Tool>
+                <Tool icon={<ZoomIn className="h-4 w-4" />} label="بزرگ‌نمایی" motion="zoom" onClick={() => setScale(Math.min(5, zoom * 1.35))} />
+              </div>
+              <span className="stage-tool-divider" aria-hidden="true" />
+              <div className="stage-tool-cluster stage-cluster-danger" role="group" aria-label="حذف صفحه">
+                <Tool icon={<Trash2 className="h-4 w-4" />} label="حذف صفحه" motion="trash" onClick={onDelete} danger />
+              </div>
             </>
           )}
         </div>
       </div>
 
       <div className="desktop-canvas">
-        <span className="stage-page-number">صفحهٔ {faNum(pageIndex + 1)}</span>
+        {totalPages <= 1 && <span className="stage-page-number">صفحهٔ {faNum(pageIndex + 1)}</span>}
         {page.autoCropPending && !compare && (
           <div className="snap-processing stage-processing snap-glass-loading" role="status">
             <div><ScanLine className="stage-scan-indicator size-4" aria-hidden="true" /> در حال پردازش سند</div>
           </div>
         )}
       {crop ? (
-        <CropEditor page={page} onCommit={onQuad} />
+        <CropEditor page={page} onCommit={onQuad} blocked={interactionBlocked} />
       ) : (
         <div
           ref={boxRef}
@@ -365,10 +346,15 @@ export default function Stage({
       )}
 
       </div>
+      {totalPages > 1 && <div className="stage-page-navigation" role="group" aria-label="جابجایی بین صفحات">
+        <button type="button" aria-label="صفحهٔ قبلی" title="صفحهٔ قبلی · ↑" disabled={!onPrevious} onClick={onPrevious}><ChevronRight size={17} /></button>
+        <span>{faNum(pageIndex + 1)} <small>از {faNum(totalPages)}</small></span>
+        <button type="button" aria-label="صفحهٔ بعدی" title="صفحهٔ بعدی · ↓" disabled={!onNext} onClick={onNext}><ChevronLeft size={17} /></button>
+      </div>}
       {crop && (
         <div className="desktop-crop-help">
           <div className="a-fade-up rounded-full bg-ink-2/85 border border-white/15 px-4 py-1.5 text-xs text-paper backdrop-blur text-center">
-            گوشه‌ها را بکشید · Alt + کشیدن ضلع برای برش هم‌زمان از دو طرف
+            {cropCount > 0 && <strong>{faNum(cropCount)} برش آمادهٔ ثبت · </strong>} Alt + کشیدن ضلع: برش از دو طرف
           </div>
         </div>
       )}

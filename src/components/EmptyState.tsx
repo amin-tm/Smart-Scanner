@@ -55,7 +55,7 @@ const STEPS = [
 const SPECS = [
   { icon: ShieldCheck, label: 'پردازش آفلاین' },
   { icon: Cpu, label: 'پردازش موازی' },
-  { icon: Gauge, label: 'تا ۳۵۰ DPI' },
+  { icon: Gauge, label: 'تا ۶۰۰ DPI' },
 ];
 
 export default function EmptyState({ onPick, dragging, importing }: { onPick: () => void; dragging: boolean; importing: boolean }) {

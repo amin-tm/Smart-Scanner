@@ -85,24 +85,25 @@ export default function SettingsDialog({ s, onChange, onClose }: { s: Settings; 
         <Row title="کیفیت خروجی" hint={QUALITY[s.quality].hint}>
           <Seg<QualityId> value={s.quality} onChange={(v) => onChange({ quality: v })} options={(Object.keys(QUALITY) as QualityId[]).map((id) => ({ id, label: QUALITY[id].label }))} />
         </Row>
-        <Row title="اندازه‌ی کاغذ PDF">
+        <Row title="اندازه‌ی کاغذ چاپ" hint="اندازهٔ PDF و تراکم چاپ JPG">
           <Seg<PageSizeId> value={s.pageSize} onChange={(v) => onChange({ pageSize: v })} options={SIZES} />
         </Row>
         <Row title="فیلتر پیش‌فرض" hint="برای هر عکس جدید">
           <DefaultFilter value={s.defaultFilter} onChange={value => onChange({ defaultFilter: value })} />
         </Row>
         <Row title="تشخیص خودکار لبه‌ها" hint="سند داخل عکس خودکار پیدا و صاف می‌شود">
-          <Toggle on={s.autoDetect} onChange={(v) => onChange({ autoDetect: v })} />
+          <Toggle label="تشخیص خودکار لبه‌ها" on={s.autoDetect} onChange={(v) => onChange({ autoDetect: v })} />
         </Row>
         <Row title="پاک‌سازی حاشیه‌ها" hint="حذف سایه و لکه‌ی کناره‌های صفحه">
-          <Toggle on={s.cleanEdges} onChange={(v) => onChange({ cleanEdges: v })} />
+          <Toggle label="پاک‌سازی حاشیه‌ها" on={s.cleanEdges} onChange={(v) => onChange({ cleanEdges: v })} />
         </Row>
         <Row title="پاک‌کردن لیست بعد از ساخت PDF" hint="برای شروع سریع کار بعدی">
-          <Toggle on={s.clearAfterExport} onChange={(v) => onChange({ clearAfterExport: v })} />
+          <Toggle label="پاک‌کردن لیست بعد از ساخت PDF" on={s.clearAfterExport} onChange={(v) => onChange({ clearAfterExport: v })} />
         </Row>
         <Row title="پیشوند نام فایل">
           <input
             type="text"
+            aria-label="پیشوند نام فایل"
             value={s.filePrefix}
             onChange={(e) => onChange({ filePrefix: e.target.value })}
             dir="ltr"
@@ -124,10 +125,11 @@ export default function SettingsDialog({ s, onChange, onClose }: { s: Settings; 
               </button>
             </Row>
             <Row title="باز شدن خودکار PDF بعد از ساخت">
-              <Toggle on={s.openAfterSave} onChange={(v) => onChange({ openAfterSave: v })} />
+              <Toggle label="باز شدن خودکار PDF بعد از ساخت" on={s.openAfterSave} onChange={(v) => onChange({ openAfterSave: v })} />
             </Row>
             <Row title="ماندن در پس‌زمینه" hint="با بستن پنجره، برنامه در سینی سیستم می‌ماند و بار بعد فوری باز می‌شود">
               <Toggle
+                label="ماندن در پس‌زمینه"
                 on={s.runInBackground}
                 onChange={(v) => {
                   onChange({ runInBackground: v });
@@ -139,6 +141,7 @@ export default function SettingsDialog({ s, onChange, onClose }: { s: Settings; 
               <div className="flex items-center gap-2">
                 <Power className={cx('h-4 w-4', auto ? 'text-accent-soft' : 'text-muted')} />
                 <Toggle
+                  label="اجرا همراه با ویندوز"
                   on={auto}
                   onChange={async (v) => {
                     const r = await setAutostart(v);

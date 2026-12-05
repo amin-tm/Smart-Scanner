@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 
-export function useFileDrop(addFiles: (files: FileList | File[]) => Promise<void>) {
+export function useFileDrop(addFiles: (files: FileList | File[]) => Promise<void>, blocked = false) {
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
+    if (blocked) setDragging(false);
     let depth = 0;
     const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files');
     const enter = (event: DragEvent) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
+      if (blocked || document.querySelector('[aria-modal="true"]')) return;
       depth++;
       setDragging(true);
     };
@@ -22,10 +24,13 @@ export function useFileDrop(addFiles: (files: FileList | File[]) => Promise<void
       event.preventDefault();
       depth = 0;
       setDragging(false);
+      if (blocked || document.querySelector('[aria-modal="true"]')) return;
       if (event.dataTransfer?.files.length) void addFiles(event.dataTransfer.files);
     };
     const paste = (event: ClipboardEvent) => {
-      if (event.clipboardData?.files.length) void addFiles(event.clipboardData.files);
+      if (!event.clipboardData?.files.length) return;
+      event.preventDefault();
+      if (!blocked && !document.querySelector('[aria-modal="true"]')) void addFiles(event.clipboardData.files);
     };
     window.addEventListener('dragenter', enter);
     window.addEventListener('dragover', over);
@@ -39,7 +44,7 @@ export function useFileDrop(addFiles: (files: FileList | File[]) => Promise<void
       window.removeEventListener('drop', drop);
       window.removeEventListener('paste', paste);
     };
-  }, [addFiles]);
+  }, [addFiles, blocked]);
   return dragging;
 }
 
@@ -60,8 +65,12 @@ export function useWorkspaceKeys({
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (blocked || event.defaultPrevented || event.isComposing || event.repeat) return;
       const mod = event.ctrlKey || event.metaKey;
+      if (blocked || document.querySelector('[aria-modal="true"]')) {
+        if (mod && (event.code === 'KeyS' || event.code === 'KeyO')) event.preventDefault();
+        return;
+      }
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
       if (mod && event.code === 'KeyS') { event.preventDefault(); if (event.shiftKey) saveImage(); else save(); return; }
       if (event.target instanceof HTMLElement && (event.target.isContentEditable ||
           event.target.closest('input, select, textarea'))) return;
@@ -79,5 +88,5 @@ export function useWorkspaceKeys({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [blocked, cropping, pick, save, move, crop, filters, rotate, remove, cancel]);
+  }, [blocked, cropping, pick, save, saveImage, move, crop, filters, rotate, remove, cancel]);
 }

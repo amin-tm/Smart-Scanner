@@ -959,6 +959,7 @@ function applyNormalizedTone(img: RGBAImage, bg: Background, filter: FilterId, a
   // darken-only "clarity": thin or slightly blurred strokes get darker & crisper
   // (never brightens anything, so the paper stays clean)
   const clar = filter === 'noshadow' ? 0 : 0.5 + 0.7 * s;
+  const paperNoise = Math.max(0.025, st.spread * 1.5);
   let det: Float32Array | null = null;
   if (clar > 0.01) {
     const Ln = new Float32Array(W * H);
@@ -1000,7 +1001,12 @@ function applyNormalizedTone(img: RGBAImage, bg: Background, filter: FilterId, a
       if (sat !== 0) tone = Math.min(tone, 1 - 0.22 * (1 - neutral));
       // A weak stroke can still land above the white point. Use its local
       // contrast to retain some ink before whitening the surrounding paper.
-      const ink = clamp((-dl - .008) * 9, 0, .48);
+      // Wide pale strokes have almost no local high-frequency contrast at
+      // their centre. Preserve their departure from the measured paper level
+      // as well, after excluding the paper's noise floor.
+      const localInk = clamp((-dl - .008) * 9, 0, .48);
+      const paperInk = clar > 0 ? clamp((st.mode - luminance - paperNoise) * 7, 0, .48) : 0;
+      const ink = Math.max(localInk, paperInk);
       tone = Math.min(tone, 1 - ink);
       const whitening = clamp((tone - wc0) * wcr, 0, 1) * (sat === 0 ? 1 : neutral) * (1 - 2 * ink);
       tone += (1 - tone) * whitening;
@@ -1068,6 +1074,8 @@ function applyLighten(img: RGBAImage, s: number) {
 function applyBW(img: RGBAImage, bg: Background, adj: Adjust, res: number) {
   const { width: W, height: H, data: d } = img;
   const N = W * H;
+  const st = paperStats(img, bg);
+  const paperNoise = Math.max(.025, st.spread * 1.5);
   const lum = new Float32Array(N);
   const S = makeBgSampler(bg, W, H);
   for (let y = 0; y < H; y++) {
@@ -1095,9 +1103,15 @@ function applyBW(img: RGBAImage, bg: Background, adj: Adjust, res: number) {
   w = Math.max(0.008, w);
   const lo = t - w;
   const inv = 1 / (2 * w);
+  const inkGain = 4 + 8 * clamp(adj.threshold / 100, 0, 1);
   for (let i = 0, p = 0; i < N; i++, p += 4) {
     let v = (sm[i] - lo) * inv;
     v = v <= 0 ? 0 : v >= 1 ? 1 : v * v * (3 - 2 * v);
+    // A global black/white cutoff misses broad pale text. Keep a soft ink
+    // floor for values below the measured paper noise without thresholding
+    // the paper itself. Brightness still controls how much ink is retained.
+    const ink = clamp((st.mode - sm[i] - paperNoise - .12 * b) * inkGain, 0, 1);
+    v = Math.min(v, 1 - ink);
     const o = v * 255;
     d[p] = o;
     d[p + 1] = o;
@@ -1142,27 +1156,47 @@ function applyBrightnessContrast(img: RGBAImage, brightness: number, contrast: n
   }
 }
 
-/** Fades a thin border to white (removes leftover table / shadow lines). */
+/** Whiten only nearly neutral, locally uniform paper at the edge.
+ * Text, rules and stamps can touch the photo boundary and must survive. */
 function cleanBorders(img: RGBAImage) {
   const { width: W, height: H, data: d } = img;
   const e = Math.max(2, Math.round(Math.min(W, H) * 0.005));
-  const band = e * 2;
-  const paint = (x: number, y: number) => {
-    const dd = Math.min(x, y, W - 1 - x, H - 1 - y);
-    if (dd >= band) return;
-    const t = dd < e ? 1 : 1 - (dd - e + 1) / (e + 1);
+  const band = Math.min(e * 2, W, H);
+  const radius = Math.max(1, Math.round(Math.min(W, H) * .002));
+  const neighbours = [[-radius, 0], [radius, 0], [0, -radius], [0, radius]];
+  const luminance = (x: number, y: number) => {
+    const p = (clamp(y, 0, H - 1) * W + clamp(x, 0, W - 1)) * 4;
+    return .299 * d[p] + .587 * d[p + 1] + .114 * d[p + 2];
+  };
+  const pixels: number[] = [];
+  const inspect = (x: number, y: number) => {
     const p = (y * W + x) * 4;
-    d[p] += (255 - d[p]) * t;
-    d[p + 1] += (255 - d[p + 1]) * t;
-    d[p + 2] += (255 - d[p + 2]) * t;
+    const tone = luminance(x, y);
+    if (tone < 248 || Math.max(d[p], d[p + 1], d[p + 2]) - Math.min(d[p], d[p + 1], d[p + 2]) > 6) return;
+    for (const [dx, dy] of neighbours) {
+      if (Math.abs(luminance(x + dx, y + dy) - tone) > 2) return;
+    }
+    pixels.push(y * W + x);
   };
   for (let y = 0; y < H; y++) {
     if (y < band || y >= H - band) {
-      for (let x = 0; x < W; x++) paint(x, y);
+      for (let x = 0; x < W; x++) inspect(x, y);
     } else {
-      for (let x = 0; x < band; x++) paint(x, y);
-      for (let x = W - band; x < W; x++) paint(x, y);
+      for (let x = 0; x < band; x++) inspect(x, y);
+      for (let x = Math.max(band, W - band); x < W; x++) inspect(x, y);
     }
+  }
+  // Inspect the untouched image first so whitening cannot propagate through
+  // neighbouring strokes as this pass advances across the border.
+  for (const pixel of pixels) {
+    const x = pixel % W;
+    const y = Math.floor(pixel / W);
+    const dd = Math.min(x, y, W - 1 - x, H - 1 - y);
+    const t = dd < e ? 1 : 1 - (dd - e + 1) / (e + 1);
+    const p = pixel * 4;
+    d[p] += (255 - d[p]) * t;
+    d[p + 1] += (255 - d[p + 1]) * t;
+    d[p + 2] += (255 - d[p + 2]) * t;
   }
 }
 
@@ -1178,7 +1212,14 @@ export function enhance(img: RGBAImage, filter: FilterId, adj: Adjust, opt: Enha
   const res = Math.max(0.35, opt.resScale);
   let baseSharp = 0;
   let toneDone = false;
-  if (filter === 'lighten') {
+  if (filter === 'invert') {
+    const data = img.data;
+    for (let pixel = 0; pixel < data.length; pixel += 4) {
+      data[pixel] = 255 - data[pixel];
+      data[pixel + 1] = 255 - data[pixel + 1];
+      data[pixel + 2] = 255 - data[pixel + 2];
+    }
+  } else if (filter === 'lighten') {
     applyLighten(img, s);
     baseSharp = 0.25;
   } else if (filter === 'magic' || filter === 'noshadow' || filter === 'gray') {
@@ -1196,5 +1237,5 @@ export function enhance(img: RGBAImage, filter: FilterId, adj: Adjust, opt: Enha
     if (amt > 0.02) unsharp(img, Math.max(0.6, 1.1 * res), amt);
     if (!toneDone && (adj.brightness !== 0 || adj.contrast !== 0)) applyBrightnessContrast(img, adj.brightness, adj.contrast);
   }
-  if (opt.cleanEdges && filter !== 'original' && filter !== 'lighten') cleanBorders(img);
+  if (opt.cleanEdges && filter !== 'original' && filter !== 'lighten' && filter !== 'invert') cleanBorders(img);
 }

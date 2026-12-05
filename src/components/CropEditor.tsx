@@ -17,7 +17,7 @@ const MARGIN = 0.06;
 const LOUPE = 150;
 const ZOOM = 3.4;
 
-export default function CropEditor({ page, onCommit }: { page: Page; onCommit: (q: Quad) => void }) {
+export default function CropEditor({ page, onCommit, blocked = false }: { page: Page; onCommit: (q: Quad) => void; blocked?: boolean }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -141,7 +141,7 @@ export default function CropEditor({ page, onCommit }: { page: Page; onCommit: (
 
   // keyboard nudging of the selected corner
   useEffect(() => {
-    if (active === null) return;
+    if (active === null || blocked) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
@@ -163,7 +163,7 @@ export default function CropEditor({ page, onCommit }: { page: Page; onCommit: (
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [active, dw, dh, onCommit]);
+  }, [active, blocked, dw, dh, onCommit]);
 
   const P = quad.map((p) => ({ x: p.x * dw, y: p.y * dh }));
   const valid = isConvex(quad);

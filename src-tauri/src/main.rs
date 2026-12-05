@@ -4,10 +4,12 @@
 
 use std::{
     fs,
-    io::Write,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
+
+mod export_files;
 
 use tauri::{
     ipc::{InvokeBody, Request},
@@ -109,24 +111,6 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn unique_path(dir: &PathBuf, name: &str) -> PathBuf {
-    let p = dir.join(name);
-    if !p.exists() {
-        return p;
-    }
-    let path = std::path::Path::new(name);
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Scan");
-    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("pdf");
-    let mut n = 2;
-    loop {
-        let c = dir.join(format!("{stem} ({n}).{ext}"));
-        if !c.exists() {
-            return c;
-        }
-        n += 1;
-    }
-}
-
 #[tauri::command]
 fn app_ready(app: AppHandle) {
     let flags = app.state::<Flags>();
@@ -167,9 +151,9 @@ fn validate_image_folder(folder: String) -> Result<String, String> {
 
 /// The export arrives as the raw request body (no JSON / base64 overhead); folder and file name in headers.
 #[tauri::command]
-fn save_export(app: AppHandle, request: Request<'_>) -> Result<String, String> {
+async fn save_export(app: AppHandle, request: Request<'_>) -> Result<String, String> {
     let data = match request.body() {
-        InvokeBody::Raw(d) => d,
+        InvokeBody::Raw(d) => d.clone(),
         _ => return Err("Export data missing".into()),
     };
     let header = |k: &str| -> String {
@@ -189,25 +173,25 @@ fn save_export(app: AppHandle, request: Request<'_>) -> Result<String, String> {
         name = "Scan.pdf".into();
     }
     let is_jpeg = name.to_ascii_lowercase().ends_with(".jpg") || name.to_ascii_lowercase().ends_with(".jpeg");
-    let dir = if is_jpeg {
-        checked_image_folder(&dir_s)?
-    } else {
-        let mut dir = if dir_s.is_empty() { default_dir(&app) } else { PathBuf::from(dir_s) };
-        if fs::create_dir_all(&dir).is_err() {
-            dir = default_dir(&app);
-            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        }
-        dir
-    };
-    let path = unique_path(&dir, &name);
-    if is_jpeg {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&path)
-            .map_err(|e| e.to_string())?;
-        file.write_all(data).map_err(|e| e.to_string())?;
-    } else {
-        fs::write(&path, data).map_err(|e| e.to_string())?;
-    }
-    Ok(path.to_string_lossy().into_owned())
+    // Slow/removable/network drives must not block the native window's event
+    // loop. Reserve the actual filename atomically for both PDFs and JPGs.
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = if is_jpeg {
+            checked_image_folder(&dir_s)?
+        } else {
+            let mut dir = if dir_s.is_empty() { default_dir(&app) } else { PathBuf::from(dir_s) };
+            if fs::create_dir_all(&dir).is_err() {
+                dir = default_dir(&app);
+                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            }
+            dir
+        };
+        export_files::write_unique(&dir, &name, &data)
+            .map(|path| path.to_string_lossy().into_owned())
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -242,10 +226,20 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Called only after the UI has durably saved and closed the open document.
+#[tauri::command]
+fn finish_window_close(app: AppHandle) {
+    if app.state::<Flags>().background.load(Ordering::SeqCst) {
+        if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
+    } else {
+        app.exit(0);
+    }
+}
+
 /// Queries the signed update feed.  None means that this installation is current.
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
+    let updater = app.updater_builder().timeout(Duration::from_secs(8)).build().map_err(|e| e.to_string())?;
     let available = updater.check().await.map_err(|e| e.to_string())?;
     Ok(available.map(|release| release.version))
 }
@@ -254,10 +248,12 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
 /// exits this application as part of the installation process.
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<bool, String> {
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let Some(release) = updater.check().await.map_err(|e| e.to_string())? else {
+    let updater = app.updater_builder().timeout(Duration::from_secs(8)).build().map_err(|e| e.to_string())?;
+    let Some(mut release) = updater.check().await.map_err(|e| e.to_string())? else {
         return Ok(false);
     };
+    // The tiny manifest check and the installer download need different limits.
+    release.timeout = Some(Duration::from_secs(180));
     release
         .download_and_install(|_, _| {}, || {})
         .await
@@ -294,6 +290,7 @@ fn main() {
             get_autostart,
             set_autostart,
             quit_app,
+            finish_window_close,
             check_update,
             install_update
         ])
@@ -342,11 +339,10 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let flags = window.app_handle().state::<Flags>();
-                if flags.background.load(Ordering::SeqCst) {
-                    // keep the process (and the warm WebView) alive in the tray
-                    api.prevent_close();
-                    let _ = window.hide();
+                api.prevent_close();
+                // Await IndexedDB saving before hiding OR exiting the WebView.
+                if let Some(webview) = window.app_handle().get_webview_window(window.label()) {
+                    let _ = webview.eval("window.dispatchEvent(new Event('scanlite:close-requested'))");
                 }
             }
         })

@@ -5,7 +5,17 @@ const KEY = 'smart-scanner:settings:v2';
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<Settings>) };
+    if (raw) {
+      const stored = JSON.parse(raw) as Partial<Settings> & { outputQualityVersion?: number };
+      const settings = { ...DEFAULT_SETTINGS, ...stored };
+      // Upgrade the former default once. Keep an explicit compact-output choice,
+      // and allow users to choose balanced quality after this migration.
+      if (stored.outputQualityVersion !== 2) {
+        if (settings.quality === 'standard') settings.quality = 'high';
+        saveSettings(settings);
+      }
+      return settings;
+    }
   } catch {
     /* ignore */
   }
@@ -14,7 +24,7 @@ export function loadSettings(): Settings {
 
 export function saveSettings(s: Settings) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    localStorage.setItem(KEY, JSON.stringify({ ...s, outputQualityVersion: 2 }));
   } catch {
     /* ignore */
   }

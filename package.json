@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test:detection": "node scripts/test-detection.mjs"
+    "test:detection": "node scripts/test-detection.mjs",
+    "test:print": "node scripts/test-print-quality.mjs",
+    "test:architecture": "node scripts/test-architecture.mjs"
   },
   "dependencies": {
     "@fontsource-variable/vazirmatn": "^5.3.0",

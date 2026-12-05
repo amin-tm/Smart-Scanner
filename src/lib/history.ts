@@ -1,6 +1,6 @@
 import type { Page } from './types';
 
-export type SavedPage = Pick<Page, 'id' | 'name' | 'blob' | 'width' | 'height' | 'quad' | 'autoQuad' | 'detected' | 'rotation' | 'filter' | 'adjust' | 'fromPdf' | 'rev'>;
+export type SavedPage = Pick<Page, 'id' | 'name' | 'blob' | 'width' | 'height' | 'quad' | 'autoQuad' | 'detected' | 'autoCropPending' | 'rotation' | 'filter' | 'adjust' | 'fromPdf' | 'rev'>;
 export interface RecentDocument {
   id: string;
   name: string;

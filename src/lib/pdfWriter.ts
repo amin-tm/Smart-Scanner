@@ -3,20 +3,13 @@
  * The JPEG bytes are embedded as-is (DCTDecode) – no re-encoding, no heavy library.
  */
 import type { PageSizeId } from './types';
+import { PAPER_POINTS } from './printQuality';
 
 export interface PdfImage {
   jpeg: Uint8Array;
   width: number;
   height: number;
 }
-
-const SIZES: Record<string, [number, number]> = {
-  a4: [595.28, 841.89],
-  a5: [419.53, 595.28],
-  a3: [841.89, 1190.55],
-  letter: [612, 792],
-  legal: [612, 1008],
-};
 
 const enc = new TextEncoder();
 const f2 = (n: number) => (Math.round(n * 100) / 100).toString();
@@ -34,7 +27,7 @@ function layout(iw: number, ih: number, size: PageSizeId) {
       ph = (long * ih) / iw;
     }
   } else {
-    [pw, ph] = SIZES[size] || SIZES.a4;
+    [pw, ph] = PAPER_POINTS[size] || PAPER_POINTS.a4;
     if (iw > ih) [pw, ph] = [ph, pw];
   }
   const sc = Math.min(pw / iw, ph / ih);

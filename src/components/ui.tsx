@@ -1,5 +1,6 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { LoaderCircle, Settings2, X } from 'lucide-react';
+import { useDialogFocus } from '../lib/useDialogFocus';
 
 export const cx = (...a: (string | false | null | undefined)[]) => a.filter(Boolean).join(' ');
 
@@ -7,11 +8,12 @@ export function Spinner({ className = 'w-5 h-5' }: { className?: string }) {
   return <LoaderCircle className={cx('a-spin', className)} />;
 }
 
-export function Toggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+export function Toggle({ on, onChange, disabled, label }: { on: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
   return (
     <button
       type="button"
       role="switch"
+      aria-label={label}
       aria-checked={on}
       data-on={on}
       disabled={disabled}
@@ -65,14 +67,13 @@ export function Slider({
 }
 
 export function Modal({ title, onClose, children, width }: { title: string; onClose: () => void; children: ReactNode; width?: string }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  const surface = useRef<HTMLDivElement>(null);
+  useDialogFocus(surface, onClose);
   return (
     <div className="a-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
       <div
+        ref={surface}
+        tabIndex={-1}
         className={cx('app-modal-surface snap-dialog snap-dialog-settings a-pop glass flex flex-col overflow-hidden rounded-3xl shadow-2xl shadow-black/60', width)}
         role="dialog" aria-modal="true" aria-label={title}
         onMouseDown={(e) => e.stopPropagation()}
